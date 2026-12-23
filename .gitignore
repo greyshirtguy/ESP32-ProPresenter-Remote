@@ -1,0 +1,5 @@
+.DS_Store
+build/
+
+# Wi-Fi password and ProPresenter address. Never commit this.
+secrets.h
