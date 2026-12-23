@@ -16,6 +16,8 @@
 > | Credentials | In the firmware | In `secrets.h`, which git ignores |
 >
 > Toolchain: ESP32 core 3.3.5, GFX Library for Arduino 1.6.3, Arduino_JSON 0.2.0. Exact board options are in `build.sh`.
+>
+> Known-good baseline: on 2026-12-23 the firmware was read back from the working remote. It matched a build of this source with `build.sh`, apart from the compile date and time and the resulting hashes.
 
 ## 1. Project overview
 
