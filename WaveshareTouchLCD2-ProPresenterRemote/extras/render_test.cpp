@@ -46,4 +46,23 @@ int main() {
   auto panel=render(m);
   m.details=false;
   assert(render(m)!=panel);
+
+  auto blank=render(m);
+  strcpy(m.title,"Sunday Service");
+  assert(scrollOffset(titleLength(m.title),5000)==0);
+  assert(render(m)!=blank);
+  strcpy(m.title,"Sunday Service - Morning Worship and Announcements");
+  int length=titleLength(m.title), travel=length-titleWidth;
+  assert(travel>0 && scrollOffset(length,1199)==0);
+  assert(scrollOffset(length,1240)==1);
+  assert(scrollOffset(length,1200+40*travel)==travel);
+  assert(scrollOffset(length,2400+40*travel)==0);
+  auto start=render(m);
+  m.titleOffset=travel;
+  auto end=render(m);
+  assert(start!=end);
+  for(int y=0;y<H;y++) for(int x=0;x<W;x++) {
+    if (y>=288 && y<304 && x>=titleMargin && x<W-titleMargin) continue;
+    assert(start[y*W+x]==blank[y*W+x] && end[y*W+x]==blank[y*W+x]);
+  }
 }

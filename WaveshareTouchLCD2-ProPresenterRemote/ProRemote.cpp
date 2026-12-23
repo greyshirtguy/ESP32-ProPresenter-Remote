@@ -97,18 +97,20 @@ enum UiType : uint8_t {
   UI_SLIDE,
   UI_BATT,
   UI_TOUCH,
-  UI_OFFLINE
+  UI_OFFLINE,
+  UI_TITLE
 };
 
 struct UiMsg {
   UiType type;
-  char   text[64];
+  char   text[192];
   int    slideIndexOneBased;
   int    total;
 };
 
 static QueueHandle_t cmdQ;
 static QueueHandle_t uiQ;
+static TaskHandle_t focusReader;
 
 // ===================== GLOBAL STATE =====================
 static uint32_t gLastActivityMs = 0;
@@ -414,6 +416,36 @@ static void pollSlideIndex() {
   enqueueUI(UI_SLIDE, nullptr, slide, total);
 }
 
+// Focus can move independently of the slide currently on the output.
+// Keep this read-only request off the command task, including during timeouts.
+static void focusTask(void*) {
+  for (;;) {
+    if (WiFi.status()==WL_CONNECTED) {
+      String payload;
+      int code=0;
+      char title[192]={};
+      if (httpGET_codeOnly(baseUrl()+"/v1/presentation/focused",code,&payload) && code==200) {
+        JSONVar obj=JSON.parse(payload);
+        if (JSON.typeof(obj)=="object" && obj.hasOwnProperty("name") &&
+            JSON.typeof(obj["name"])=="string") {
+          const char *name=(const char*)obj["name"];
+          // The embedded font covers printable ASCII. Replace each unsupported
+          // UTF-8 character once rather than showing a glyph for every byte.
+          size_t n=0;
+          for (auto p=(const unsigned char*)name;p && *p && n<sizeof(title)-1;p++) {
+            if ((*p&0xc0)==0x80) continue;
+            title[n++]=(*p>=32 && *p<127)?*p:'?';
+          }
+        }
+      }
+      enqueueUI(UI_TITLE,title);
+    }
+    if (ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(1500))) {
+      vTaskDelay(kAfterTriggerDelay);
+    }
+  }
+}
+
 void httpTask(void*) {
   vTaskDelay(pdMS_TO_TICKS(50));
 
@@ -465,11 +497,13 @@ void httpTask(void*) {
 
         case CMD_FOCUS_PREV:
           triggerFocusPrev();
+          if (focusReader) xTaskNotifyGive(focusReader);
           nextForcedPoll = xTaskGetTickCount() + kAfterTriggerDelay;
           break;
 
         case CMD_FOCUS_NEXT:
           triggerFocusNext();
+          if (focusReader) xTaskNotifyGive(focusReader);
           nextForcedPoll = xTaskGetTickCount() + kAfterTriggerDelay;
           break;
 
@@ -508,16 +542,22 @@ static void paint(const Ember::Model &m, int start, int end) {
 }
 
 void uiTask(void*) {
-  Ember::Model m;
+  static Ember::Model m,old;
+  uint32_t titleStart=0;
+  int titlePixels=0;
   snprintf(m.server,sizeof(m.server),"%.16s:%.5s",PRO_HOST,PRO_PORT);
   uint32_t expires=0;
   bool first=true;
   for (;;) {
-    const auto old=m;
-    UiMsg msg{};
-    if (xQueueReceive(uiQ,&msg,pdMS_TO_TICKS(250))==pdTRUE) {
+    old=m;
+    static UiMsg msg;
+    bool moving=!m.details && m.link==Ember::Online && titlePixels>Ember::titleWidth;
+    if (xQueueReceive(uiQ,&msg,pdMS_TO_TICKS(moving?40:250))==pdTRUE) {
       do {
         switch (msg.type) {
+          case UI_TITLE:
+            snprintf(m.title,sizeof(m.title),"%s",msg.text);
+            break;
           case UI_TOUCH:
             m.details=!m.details;
             break;
@@ -539,7 +579,7 @@ void uiTask(void*) {
           case UI_STATUS:
             if (strstr(msg.text,"fail") || strstr(msg.text," OK")) {
               bool failed=strstr(msg.text,"fail")!=nullptr;
-              if (failed || (!strstr(msg.text,"NEXT OK") && !strstr(msg.text,"PREV OK"))) {
+              if (failed || !strncmp(msg.text,"CLEAR",5)) {
                 snprintf(m.notice,sizeof(m.notice),"%.36s",msg.text);
                 expires=millis()+(failed?2500:900);
               } else m.notice[0]=0;
@@ -552,6 +592,7 @@ void uiTask(void*) {
     if (m.notice[0] && (int32_t)(millis()-expires)>=0) m.notice[0]=0;
     if (WiFi.status()!=WL_CONNECTED) {
       m.link=Ember::Joining;
+      m.title[0]=0;
       m.signal=0;
       strcpy(m.network,"Wi-Fi disconnected");
       strcpy(m.address,"Reconnecting...");
@@ -565,6 +606,13 @@ void uiTask(void*) {
       }
     }
     bool linkChanged=old.link!=m.link;
+    bool titleChanged=strcmp(m.title,old.title)!=0;
+    if (titleChanged || linkChanged || old.details!=m.details || (old.notice[0] && !m.notice[0])) {
+      titleStart=millis();
+      titlePixels=Ember::titleLength(m.title);
+      if (titleChanged) Serial.printf("[Ember] Focus title width=%d px\n",titlePixels);
+    }
+    m.titleOffset=Ember::scrollOffset(titlePixels,millis()-titleStart);
     bool slideChanged=m.slide!=old.slide || m.total!=old.total;
     bool headerChanged=m.signal!=old.signal || m.battery!=old.battery;
     if (first || linkChanged || m.details!=old.details) {
@@ -580,7 +628,8 @@ void uiTask(void*) {
         if (m.slide!=old.slide) paint(m,80,208);
         if (m.total!=old.total || (m.slide>0)!=(old.slide>0)) paint(m,208,256);
         if (slideChanged) paint(m,256,272);
-        if (strcmp(m.notice,old.notice)) paint(m,288,320);
+        if (strcmp(m.notice,old.notice) || titleChanged || m.titleOffset!=old.titleOffset)
+          paint(m,288,304);
       }
     }
     if (first || linkChanged || slideChanged || m.details!=old.details)
@@ -694,6 +743,7 @@ void setup() {
   cmdQ = xQueueCreate(64, sizeof(CmdMsg));
   uiQ  = xQueueCreate(32, sizeof(UiMsg));
 
+  xTaskCreatePinnedToCore(focusTask, "focus", 6144, nullptr, 1, &focusReader, 0);
   xTaskCreatePinnedToCore(httpTask,  "httpTask",  6144, nullptr, 4, nullptr, 0);
   xTaskCreatePinnedToCore(uiTask,    "uiTask",    4096, nullptr, 2, nullptr, 1);
   xTaskCreatePinnedToCore(sleepTask, "sleepTask", 3072, nullptr, 1, nullptr, 1);

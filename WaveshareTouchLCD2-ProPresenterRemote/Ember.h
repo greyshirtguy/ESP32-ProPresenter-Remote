@@ -10,6 +10,8 @@ enum Link { Joining, Connecting, Online, Offline };
 struct Model {
   Link link = Joining;
   bool details = false;
+  char title[192] = "";
+  int titleOffset = 0;
   int slide = -1, total = 0, signal = 0, battery = -1;
   char volts[16] = "-- V", network[40] = "", address[48] = "", server[48] = "", notice[40] = "";
 };
@@ -51,22 +53,24 @@ static int glyph(const Face &f,char ch) {
   return (ch<f.first || ch>f.last)?0:ch-f.first;
 }
 static int width(const Face &f,int k) { return (f.offset[k+1]-f.offset[k])/f.height; }
-static void text(const Face &f,int x,int base,const char *s,Color c,int spacing=0,bool gradient=false) {
+static void text(const Face &f,int x,int base,const char *s,Color c,int spacing=0,bool gradient=false,int margin=0) {
   int y=base-f.above;
   if (y>=top+Rows || y+f.height<=top) return;
-  if (x<0) {
+  if (x<0 && !margin) {
     int len=-spacing;
     for (auto p=s;*p;p++) len+=width(f,glyph(f,*p))+spacing;
     x=(W-len)/2;
   }
   for (;*s && x<W;s++) {
     int k=glyph(f,*s),w=width(f,k);
+    if (x+w<=margin) { x+=w+spacing; continue; }
     for (int j=0;j<Rows;j++) {
       int row=top+j-y;
       if ((unsigned)row>=(unsigned)f.height) continue;
       Color ink=gradient?blend(0xfffaf6,0xffdec2,row*256/f.height):c;
       int offset=f.offset[k]+row*w;
       for(int i=0;i<w;i++) {
+        if (margin && (x+i<margin || x+i>=W-margin)) continue;
         int pos=offset+i, a=f.alpha[pos/2];
         pixel(x+i,top+j,ink,(pos&1)?a&15:a>>4);
       }
@@ -148,6 +152,21 @@ static void connection(const Model &m) {
     text(font12,-1,242,s,dim);
   }
 }
+constexpr int titleMargin=12, titleWidth=W-2*titleMargin;
+static int titleLength(const char *s) {
+  int length=0;
+  for (;*s;s++) length+=width(font15,glyph(font15,*s));
+  return length;
+}
+// Pause at both ends. Position depends on elapsed time, not poll frequency.
+static int scrollOffset(int length,uint32_t elapsed) {
+  int travel=length-titleWidth;
+  if (travel<=0) return 0;
+  int phase=elapsed%(2400+travel*40);
+  if (phase<1200) return 0;
+  int x=(phase-1200)/40;
+  return x<travel?x:travel;
+}
 static void mainScreen(const Model &m) {
   text(font12,-1,74,"SLIDE",0xff9239,4);
   char s[32];
@@ -167,7 +186,11 @@ static void mainScreen(const Model &m) {
     }
   }
   if(m.notice[0]) text(font12,-1,301,m.notice,orange);
-  else box(98,301,44,4,2,0x534b46);
+  else if (top==288 && m.title[0]) {
+    int length=titleLength(m.title);
+    int x=length<=titleWidth?(W-length)/2:titleMargin-m.titleOffset;
+    text(font15,x,300,m.title,0xffe4cd,0,false,titleMargin);
+  }
 }
 static void compose(const Model &m,int y) {
   top=y;

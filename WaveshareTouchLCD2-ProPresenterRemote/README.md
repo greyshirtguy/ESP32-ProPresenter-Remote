@@ -8,7 +8,9 @@ A battery-powered handheld remote with six physical buttons, built on the [Waves
 
 The large number is the current slide. When ProPresenter returns a valid `total_cues` in `/v1/presentation/slide_index`, the display also shows the total and an orange progress bar. Both disappear when the total is unavailable. The remote uses the same 250 ms poll for both values.
 
-Tap the screen to view Wi-Fi, server and battery details. Tap again to return. The battery percentage is a rough voltage estimate between 3.3 and 4.2 V. Charging affects the reading. The bottom handle is reserved for future navigation.
+Tap the screen to view Wi-Fi, server and battery details. Tap again to return. The battery percentage is a rough voltage estimate between 3.3 and 4.2 V. Charging affects the reading. The footer shows the focused presentation name. Longer names scroll after a short pause. The blue up and down buttons move focus to the previous and next presentations. The number and progress bar still describe the active slide, which can belong to a different presentation.
+
+The remote reads `/v1/presentation/focused` in a separate task every 1.5 seconds and after either blue button. A missing name leaves the footer blank. The display supports up to 191 printable ASCII characters, with unsupported characters shown as `?`.
 
 The renderer sends completed 16-row strips to the LCD, updating only changed regions. The generated Arimo Bold glyphs in `EmberFonts.h` are covered by [the SIL Open Font License](extras/Arimo-OFL.txt). To regenerate, install Pillow and run `python3 extras/fonts.py /path/to/Arimo.ttf` with [the variable font](https://github.com/google/fonts/tree/main/ofl/arimo).
 
