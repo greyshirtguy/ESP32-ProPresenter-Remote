@@ -15,9 +15,7 @@
 #endif
 #include "secrets.h"
 
-#include "DejaVu72.h"
-#include "FreeSansBold18pt7b.h"
-#include "FreeSansBold12pt7b.h"
+#include "Ember.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -97,22 +95,22 @@ enum UiType : uint8_t {
   UI_STATUS,
   UI_WIFI,
   UI_SLIDE,
-  UI_BATT
+  UI_BATT,
+  UI_TOUCH,
+  UI_OFFLINE
 };
 
 struct UiMsg {
   UiType type;
   char   text[64];
   int    slideIndexOneBased;
+  int    total;
 };
 
 static QueueHandle_t cmdQ;
 static QueueHandle_t uiQ;
 
 // ===================== GLOBAL STATE =====================
-static volatile int  gSlide   = -1;
-static volatile bool gProDown = false;
-
 static uint32_t gLastActivityMs = 0;
 
 // ===================== DISPLAY =====================
@@ -124,41 +122,6 @@ Arduino_DataBus *bus = new Arduino_ESP32SPI(
 Arduino_GFX *gfx = new Arduino_ST7789(
   bus, EXAMPLE_PIN_NUM_LCD_RST, 2, true, LCD_W, LCD_H
 );
-
-// ===================== COLORS =====================
-static const uint16_t COL_BG     = RGB565(  8,  10,  20);
-static const uint16_t COL_PANEL  = RGB565( 22,  26,  46);
-static const uint16_t COL_ACCENT = RGB565( 59, 130, 246);
-static const uint16_t COL_FG     = RGB565(235, 235, 245);
-static const uint16_t COL_DIM    = RGB565( 95, 100, 125);
-static const uint16_t COL_LINE   = RGB565( 38,  42,  72);
-static const uint16_t COL_GOOD   = RGB565( 52, 211, 153);
-static const uint16_t COL_WARN   = RGB565(251, 191,  36);
-static const uint16_t COL_BAD    = RGB565(239,  68,  68);
-
-// ===================== LAYOUT =====================
-static const int16_t LAY_ACCENT_H =   4;
-static const int16_t LAY_HEADER_Y =   4;
-static const int16_t LAY_HEADER_H =  44;
-static const int16_t LAY_INFO_Y   =  50;
-static const int16_t LAY_INFO_H   =  50;
-static const int16_t LAY_SLIDE_Y  = 100;
-static const int16_t LAY_SLIDE_H  =  22;
-static const int16_t LAY_BOX_Y    = 122;
-static const int16_t LAY_BOX_H    = 118;
-static const int16_t LAY_STATUS_Y = 252;
-static const int16_t LAY_STATUS_H =  60;
-
-static void drawCenteredInZone(const char* str, int16_t zone_y, int16_t zone_h, uint16_t color) {
-  if (!str) return;
-  gfx->setTextColor(color);
-  int16_t x1, y1; uint16_t w, h;
-  gfx->getTextBounds(str, 0, 0, &x1, &y1, &w, &h);
-  int16_t tx = (LCD_W - (int16_t)w) / 2 - x1;
-  int16_t ty = (zone_y + zone_h / 2) - y1 - (int16_t)h / 2;
-  gfx->setCursor(tx, ty);
-  gfx->print(str);
-}
 
 // ===================== TIMING =====================
 static const TickType_t kPollIntervalTicks = pdMS_TO_TICKS(250);
@@ -187,7 +150,7 @@ static void sleepLCD() {
 
 
 // CST816 family I2C address is normally 0x15.
-#define CST816_ADDR 0x15
+
 
 static void cst816WriteReg(uint8_t reg, uint8_t value) {
   Wire.beginTransmission(CST816_ADDR);
@@ -245,7 +208,7 @@ static inline void qsendCmd(CmdType t) {
   xQueueSend(cmdQ, &c, 0);
 }
 
-static inline void enqueueUI(UiType t, const char* s, int slide = -1) {
+static inline void enqueueUI(UiType t, const char* s, int slide = -1, int total = 0) {
   UiMsg m{};
   m.type = t;
   if (s) {
@@ -255,6 +218,7 @@ static inline void enqueueUI(UiType t, const char* s, int slide = -1) {
     m.text[0] = '\0';
   }
   m.slideIndexOneBased = slide;
+  m.total = total;
   xQueueSend(uiQ, &m, 0);
 }
 
@@ -423,33 +387,33 @@ static void pollSlideIndex() {
   int code = 0;
   String payload;
 
-  if (!httpGET_codeOnly(baseUrl() + "/v1/presentation/slide_index", code, &payload)) {
-    if (!gProDown) { gProDown = true; enqueueUI(UI_STATUS, "Pro Unreachable"); }
+  if (!httpGET_codeOnly(baseUrl() + "/v1/presentation/slide_index", code, &payload) ||
+      code != HTTP_CODE_OK) {
+    enqueueUI(UI_OFFLINE, nullptr);
     return;
   }
-  if (code != HTTP_CODE_OK) {
-    if (!gProDown) { gProDown = true; enqueueUI(UI_STATUS, "Pro Unreachable"); }
-    return;
-  }
-
   JSONVar obj = JSON.parse(payload);
-  if (JSON.typeof(obj) == "undefined") {
-    if (!gProDown) { gProDown = true; enqueueUI(UI_STATUS, "Pro Unreachable"); }
+  if (JSON.typeof(obj) != "object") {
+    enqueueUI(UI_OFFLINE, nullptr);
     return;
   }
-
-  int idx1 = -1;
+  int slide = -1, total = 0;
   if (obj.hasOwnProperty("presentation_index")) {
     JSONVar pi = obj["presentation_index"];
-    if (pi.hasOwnProperty("index")) idx1 = (int)pi["index"] + 1;
+    if (JSON.typeof(pi) == "object") {
+      if (pi.hasOwnProperty("index") && JSON.typeof(pi["index"]) == "number") {
+        int index = (int)pi["index"];
+        if (index >= 0 && index < 9999) slide = index + 1;
+      }
+      if (pi.hasOwnProperty("total_cues") && JSON.typeof(pi["total_cues"]) == "number") {
+        int count = (int)pi["total_cues"];
+        if (slide > 0 && count >= slide && count <= 9999) total = count;
+      }
+    }
   }
-
-  if (gProDown) { gProDown = false; enqueueUI(UI_STATUS, "Pro Connected"); }
-  gSlide = idx1;
-  enqueueUI(UI_SLIDE, nullptr, idx1);
+  enqueueUI(UI_SLIDE, nullptr, slide, total);
 }
 
-// ===================== HTTP TASK =====================
 void httpTask(void*) {
   vTaskDelay(pdMS_TO_TICKS(50));
 
@@ -536,158 +500,93 @@ void httpTask(void*) {
 }
 
 // ===================== UI =====================
-static void drawStaticFrame() {
-  gfx->fillScreen(COL_BG);
-
-  gfx->fillRect(0, 0, LCD_W, LAY_ACCENT_H, COL_ACCENT);
-
-  gfx->fillRect(0, LAY_HEADER_Y, LCD_W, LAY_HEADER_H, COL_PANEL);
-  gfx->setFont(&FreeSansBold18pt7b);
-  drawCenteredInZone("PRO REMOTE", LAY_HEADER_Y, LAY_HEADER_H, COL_FG);
-  gfx->drawFastHLine(0, LAY_HEADER_Y + LAY_HEADER_H, LCD_W, COL_LINE);
-
-  gfx->fillRect(0, LAY_INFO_Y, LCD_W, LAY_INFO_H, COL_PANEL);
-  gfx->drawFastHLine(0, LAY_INFO_Y + LAY_INFO_H, LCD_W, COL_LINE);
-
-  gfx->setFont(&FreeSansBold12pt7b);
-  drawCenteredInZone("SLIDE", LAY_SLIDE_Y, LAY_SLIDE_H, COL_DIM);
-
-  gfx->drawRoundRect(8, LAY_BOX_Y, LCD_W - 16, LAY_BOX_H, 10, COL_LINE);
-
-  gfx->drawFastHLine(0, LAY_STATUS_Y - 2, LCD_W, COL_LINE);
-  gfx->fillRect(0, LAY_STATUS_Y, LCD_W, LAY_STATUS_H, COL_PANEL);
-
-  gfx->setFont(nullptr);
-}
-
-static void drawWifiBattLine(const char* wifi, const char* batt) {
-  gfx->fillRect(0, LAY_INFO_Y, LCD_W, LAY_INFO_H, COL_PANEL);
-
-  bool connected = wifi && strstr(wifi, "OK");
-  uint16_t dotColor = connected ? COL_GOOD : COL_WARN;
-  int16_t cy = LAY_INFO_Y + LAY_INFO_H / 2;
-
-  gfx->fillCircle(22, cy, 8, COL_BG);
-  gfx->fillCircle(22, cy, 6, dotColor);
-
-  gfx->setFont(&FreeSansBold12pt7b);
-  {
-    char wbuf[32];
-    snprintf(wbuf, sizeof(wbuf), "WiFi %s", wifi ? wifi : "...");
-    int16_t x1, y1; uint16_t w, h;
-    gfx->getTextBounds(wbuf, 0, 0, &x1, &y1, &w, &h);
-    int16_t tx = 38 - x1;
-    int16_t ty = cy - y1 - (int16_t)h / 2;
-    gfx->setTextColor(dotColor);
-    gfx->setCursor(tx, ty);
-    gfx->print(wbuf);
+static void paint(const Ember::Model &m, int start, int end) {
+  for (int y=start; y<end; y+=Ember::Rows) {
+    Ember::compose(m,y);
+    gfx->draw16bitRGBBitmap(0,y,Ember::pixels,LCD_W,Ember::Rows);
   }
-
-  if (batt && batt[0]) {
-    float bv = atof(batt);
-    uint16_t bcol = (bv >= 3.7f) ? COL_GOOD : (bv > 3.4f ? COL_WARN : COL_BAD);
-    if (batt[0] == '-') bcol = COL_DIM;
-
-    int16_t x1, y1; uint16_t w, h;
-    gfx->getTextBounds(batt, 0, 0, &x1, &y1, &w, &h);
-    int16_t tx = LCD_W - (int16_t)w - x1 - 10;
-    int16_t ty = cy - y1 - (int16_t)h / 2;
-    gfx->setTextColor(bcol);
-    gfx->setCursor(tx, ty);
-    gfx->print(batt);
-  }
-
-  gfx->setFont(nullptr);
-}
-
-static void drawStatusLine(const char* status) {
-  gfx->fillRect(0, LAY_STATUS_Y, LCD_W, LAY_STATUS_H, COL_PANEL);
-  if (!status || !status[0]) return;
-
-  uint16_t col = COL_FG;
-  if      (strstr(status, "OK")          || strstr(status, "Connected")) col = COL_GOOD;
-  else if (strstr(status, "fail")        || strstr(status, "Unreachable")) col = COL_BAD;
-  else if (strstr(status, "Booting")     || strstr(status, "Sleeping"))    col = COL_DIM;
-
-  gfx->setFont(&FreeSansBold12pt7b);
-  drawCenteredInZone(status, LAY_STATUS_Y, LAY_STATUS_H, col);
-  gfx->setFont(nullptr);
-}
-
-static void drawSlideValue(int slide) {
-  gfx->fillRoundRect(8, LAY_BOX_Y, LCD_W - 16, LAY_BOX_H, 10, COL_BG);
-  gfx->drawRoundRect(8, LAY_BOX_Y, LCD_W - 16, LAY_BOX_H, 10, COL_LINE);
-
-  char buf[8];
-  if (slide > 0) snprintf(buf, sizeof(buf), "%d", slide);
-  else strcpy(buf, "--");
-
-  gfx->setFont(&DejaVu72);
-  int16_t x1, y1; uint16_t w, h;
-  gfx->getTextBounds(buf, 0, 0, &x1, &y1, &w, &h);
-  int16_t tx = (LCD_W - (int16_t)w) / 2 - x1;
-  int16_t ty = (LAY_BOX_Y + LAY_BOX_H / 2) - y1 - (int16_t)h / 2;
-
-  gfx->setTextColor(gProDown ? COL_BAD : COL_GOOD);
-  gfx->setCursor(tx, ty);
-  gfx->print(buf);
-  gfx->setFont(nullptr);
 }
 
 void uiTask(void*) {
-  drawStaticFrame();
-  drawWifiBattLine("...", "--.-V");
-  drawStatusLine("Booting...");
-  drawSlideValue(-1);
-
-  char lastWifi[32]   = "...";
-  char lastBatt[16]   = "--.-V";
-  char lastStatus[64] = "Booting...";
-  int  lastSlide      = -9999;
-  bool lastDown       = true;
-
-  UiMsg msg{};
+  Ember::Model m;
+  snprintf(m.server,sizeof(m.server),"%.16s:%.5s",PRO_HOST,PRO_PORT);
+  uint32_t expires=0;
+  bool first=true;
   for (;;) {
-    if (xQueueReceive(uiQ, &msg, portMAX_DELAY) == pdTRUE) {
-      bool wifiBattDirty = false;
-      bool statusDirty   = false;
-      bool slideDirty    = false;
-
-      if (msg.type == UI_WIFI) {
-        if (strncmp(lastWifi, msg.text, sizeof(lastWifi)) != 0) {
-          strncpy(lastWifi, msg.text, sizeof(lastWifi) - 1);
-          lastWifi[sizeof(lastWifi) - 1] = '\0';
-          wifiBattDirty = true;
+    const auto old=m;
+    UiMsg msg{};
+    if (xQueueReceive(uiQ,&msg,pdMS_TO_TICKS(250))==pdTRUE) {
+      do {
+        switch (msg.type) {
+          case UI_TOUCH:
+            m.details=!m.details;
+            break;
+          case UI_BATT: {
+            snprintf(m.volts,sizeof(m.volts),"%.14s",msg.text);
+            // Approximate single-cell gauge, not a measurement of capacity.
+            float v=atof(m.volts);
+            m.battery=v>0?constrain(int((v-3.3f)*100/0.9f+0.5f),0,100):-1;
+            break;
+          }
+          case UI_SLIDE:
+            m.link=Ember::Online;
+            m.slide=msg.slideIndexOneBased;
+            m.total=msg.total;
+            break;
+          case UI_OFFLINE:
+            m.link=Ember::Offline;
+            break;
+          case UI_STATUS:
+            if (strstr(msg.text,"fail") || strstr(msg.text," OK")) {
+              bool failed=strstr(msg.text,"fail")!=nullptr;
+              if (failed || (!strstr(msg.text,"NEXT OK") && !strstr(msg.text,"PREV OK"))) {
+                snprintf(m.notice,sizeof(m.notice),"%.36s",msg.text);
+                expires=millis()+(failed?2500:900);
+              } else m.notice[0]=0;
+            }
+            break;
+          default: break;
         }
-      } else if (msg.type == UI_BATT) {
-        if (strncmp(lastBatt, msg.text, sizeof(lastBatt)) != 0) {
-          strncpy(lastBatt, msg.text, sizeof(lastBatt) - 1);
-          lastBatt[sizeof(lastBatt) - 1] = '\0';
-          wifiBattDirty = true;
-        }
-      } else if (msg.type == UI_STATUS) {
-        if (strncmp(lastStatus, msg.text, sizeof(lastStatus)) != 0) {
-          strncpy(lastStatus, msg.text, sizeof(lastStatus) - 1);
-          lastStatus[sizeof(lastStatus) - 1] = '\0';
-          statusDirty = true;
-        }
-      } else if (msg.type == UI_SLIDE) {
-        if (msg.slideIndexOneBased != lastSlide) {
-          lastSlide = msg.slideIndexOneBased;
-          slideDirty = true;
-        }
-      }
-
-      bool downNow = gProDown;
-      if (downNow != lastDown) {
-        lastDown = downNow;
-        slideDirty = true;
-      }
-
-      if (wifiBattDirty) drawWifiBattLine(lastWifi, lastBatt);
-      if (statusDirty)   drawStatusLine(lastStatus);
-      if (slideDirty)    drawSlideValue(lastSlide);
+      } while (xQueueReceive(uiQ,&msg,0)==pdTRUE);
     }
+    if (m.notice[0] && (int32_t)(millis()-expires)>=0) m.notice[0]=0;
+    if (WiFi.status()!=WL_CONNECTED) {
+      m.link=Ember::Joining;
+      m.signal=0;
+      strcpy(m.network,"Wi-Fi disconnected");
+      strcpy(m.address,"Reconnecting...");
+    } else {
+      if (m.link==Ember::Joining) m.link=Ember::Connecting;
+      int rssi=WiFi.RSSI();
+      m.signal=rssi>=-60?3:rssi>=-75?2:1;
+      if (m.details) {
+        snprintf(m.network,sizeof(m.network),"%.20s",wifiSSID);
+        snprintf(m.address,sizeof(m.address),"%s / %d dBm",WiFi.localIP().toString().c_str(),rssi);
+      }
+    }
+    bool linkChanged=old.link!=m.link;
+    bool slideChanged=m.slide!=old.slide || m.total!=old.total;
+    bool headerChanged=m.signal!=old.signal || m.battery!=old.battery;
+    if (first || linkChanged || m.details!=old.details) {
+      paint(m,0,320);
+    } else if (m.details) {
+      if (headerChanged) paint(m,0,32);
+      if (slideChanged) paint(m,32,96);
+      if (strcmp(old.address,m.address)) paint(m,80,160);
+      if (strcmp(old.volts,m.volts)) paint(m,208,272);
+    } else {
+      if (headerChanged) paint(m,0,32);
+      if (m.link==Ember::Online) {
+        if (m.slide!=old.slide) paint(m,80,208);
+        if (m.total!=old.total || (m.slide>0)!=(old.slide>0)) paint(m,208,256);
+        if (slideChanged) paint(m,256,272);
+        if (strcmp(m.notice,old.notice)) paint(m,288,320);
+      }
+    }
+    if (first || linkChanged || slideChanged || m.details!=old.details)
+      Serial.printf("[Ember] link=%d slide=%d/%d details=%d heap=%u stack=%u\n",
+                    m.link,m.slide,m.total,m.details,ESP.getFreeHeap(),uxTaskGetStackHighWaterMark(nullptr));
+    first=false;
   }
 }
 
@@ -780,7 +679,7 @@ void setup() {
 
   if (!gfx->begin()) Serial.println("[LCD] gfx->begin() failed!");
   gfx->setRotation(2);
-  gfx->fillScreen(COL_BG);
+  gfx->fillScreen(0);
 
 #ifdef EXAMPLE_PIN_NUM_LCD_BL
   ledcAttach(EXAMPLE_PIN_NUM_LCD_BL, LEDC_FREQ, LEDC_TIMER_10_BIT);
@@ -801,7 +700,6 @@ void setup() {
   xTaskCreatePinnedToCore(battTask,  "battTask",  2048, nullptr, 1, nullptr, 1);
 
   enqueueUI(UI_WIFI, "...");
-  enqueueUI(UI_STATUS, "Booting...");
   qsendCmd(CMD_NET_KICK);
   qsendCmd(CMD_POLL);
 
@@ -816,7 +714,16 @@ void loop() {
   handleButton(bFocusPrev,  PIN_BTN_FOCUS_PREV,  CMD_FOCUS_PREV,  "FOCUS PREV");
   handleButton(bFocusNext,  PIN_BTN_FOCUS_NEXT,  CMD_FOCUS_NEXT,  "FOCUS NEXT");
 
-  if (isTouchActive()) noteActivity();
+  static bool touching = false;
+  static uint32_t lastTouch = 0;
+  if (isTouchActive()) {
+    noteActivity();
+    if (!touching) enqueueUI(UI_TOUCH, nullptr);
+    touching = true;
+    lastTouch = millis();
+  } else if (millis() - lastTouch > 120) {
+    touching = false;
+  }
 
   static uint32_t lastKick = 0;
   uint32_t now = millis();

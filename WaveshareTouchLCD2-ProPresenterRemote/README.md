@@ -2,7 +2,15 @@
 
 [← All remotes](../README.md)
 
-A battery-powered handheld remote with six physical buttons, built on the [Waveshare ESP32-S3-Touch-LCD-2](https://docs.waveshare.com/ESP32-S3-Touch-LCD-2). It shows the current slide number, Wi-Fi state and battery voltage, and goes into deep sleep after 7 minutes without use. Press **Next** to wake it.
+A battery-powered handheld remote with six physical buttons, built on the [Waveshare ESP32-S3-Touch-LCD-2](https://docs.waveshare.com/ESP32-S3-Touch-LCD-2). It goes into deep sleep after 7 minutes without use. Press **Next** to wake it.
+
+## Ember display
+
+The large number is the current slide. When ProPresenter returns a valid `total_cues` in `/v1/presentation/slide_index`, the display also shows the total and an orange progress bar. Both disappear when the total is unavailable. The remote uses the same 250 ms poll for both values.
+
+Tap the screen to view Wi-Fi, server and battery details. Tap again to return. The battery percentage is a rough voltage estimate between 3.3 and 4.2 V. Charging affects the reading. The bottom handle is reserved for future navigation.
+
+The renderer sends completed 16-row strips to the LCD, updating only changed regions. The generated Arimo Bold glyphs in `EmberFonts.h` are covered by [the SIL Open Font License](extras/Arimo-OFL.txt). To regenerate, install Pillow and run `python3 extras/fonts.py /path/to/Arimo.ttf` with [the variable font](https://github.com/google/fonts/tree/main/ofl/arimo).
 
 ## Buttons
 

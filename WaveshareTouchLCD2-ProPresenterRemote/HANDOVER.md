@@ -17,7 +17,9 @@
 >
 > Toolchain: ESP32 core 3.3.5, GFX Library for Arduino 1.6.3, Arduino_JSON 0.2.0. Exact board options are in `build.sh`.
 >
-> Known-good baseline: on 2026-12-23 the firmware was read back from the working remote. It matched a build of this source with `build.sh`, apart from the compile date and time and the resulting hashes.
+> The original MVP at `fac399c` matched the working remote on 2026-12-23 apart from build timestamps and hashes. The UI notes below describe that baseline.
+>
+> Ember replaces section 8's display with a strip renderer in `Ember.h`. The UI task owns the screen model. A successful slide poll ends the connecting state even when no slide is selected. The optional `total_cues` comes from the existing poll. Tapping toggles the details panel. See the README and `extras/render_test.cpp` for the current display and host checks.
 
 ## 1. Project overview
 
