@@ -1,0 +1,8 @@
+.DS_Store
+build/
+
+# Wi-Fi password and ProPresenter address. Never commit this.
+secrets.h
+
+# Old local copies and device dumps. These can contain real credentials.
+backup/

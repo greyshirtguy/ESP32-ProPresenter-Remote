@@ -41,9 +41,11 @@
 // ============================ USER CONFIG ============================
 // Wi-Fi + ProPresenter endpoint.
 // Update to suit your WiFi and ProPresenter:
-char wifiSSID[] = "Reepicheep";
-char wifiPassword[] = "UtterEast";
-String pro7NetworkAddress = "192.168.1.7";
+// (Yes, my real Wi-Fi password used to be right here, on the public internet. What a duffer!
+//  It has been changed since, so no free Wi-Fi for you. Learn from me: don't commit yours.)
+char wifiSSID[] = "your-wifi-name";
+char wifiPassword[] = "your-wifi-password";
+String pro7NetworkAddress = "192.168.1.100";
 String pro7NetworkPort    = "50001";
 
 // ========================= BUTTONS / TIMERS =========================
