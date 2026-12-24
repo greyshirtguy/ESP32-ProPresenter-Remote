@@ -10,10 +10,14 @@
 #include <Arduino_GFX_Library.h>
 #include "bsp_cst816.h"
 
-#if !__has_include("secrets.h")
-#error "Copy secrets.example.h to secrets.h and fill in your Wi-Fi and ProPresenter details"
-#endif
+#if __has_include("secrets.h")
 #include "secrets.h"
+#else
+#define WIFI_SSID ""
+#define WIFI_PASSWORD ""
+#define PRO_HOST ""
+#define PRO_PORT "50001"
+#endif
 
 #include "Ember.h"
 
@@ -68,13 +72,10 @@ static const int kBacklightOff = 0;
 #endif
 
 // ===================== WIFI / PROPRESENTER =====================
-char wifiSSID[]     = WIFI_SSID;
-char wifiPassword[] = WIFI_PASSWORD;
-String proHost = PRO_HOST;
-String proPort = PRO_PORT;
-
+static bool httpGET_codeOnly(const String&, int&, String* = nullptr);
+#include "ConnectionSetup.h"
 static inline String baseUrl() {
-  return "http://" + proHost + ":" + proPort;
+  return String("http://") + Setup::saved.host + ":" + Setup::saved.port;
 }
 
 // ===================== QUEUES =====================
@@ -104,8 +105,10 @@ enum UiType : uint8_t {
 struct UiMsg {
   UiType type;
   char   text[192];
-  int    slideIndexOneBased;
-  int    total;
+  union {
+    struct { int slideIndexOneBased, total; };
+    struct { int touchX, touchY; };
+  };
 };
 
 static QueueHandle_t cmdQ;
@@ -206,6 +209,7 @@ static inline void noteActivity() {
 }
 
 static inline void qsendCmd(CmdType t) {
+  if (Setup::active) return;
   CmdMsg c{t};
   xQueueSend(cmdQ, &c, 0);
 }
@@ -219,8 +223,13 @@ static inline void enqueueUI(UiType t, const char* s, int slide = -1, int total 
   } else {
     m.text[0] = '\0';
   }
-  m.slideIndexOneBased = slide;
-  m.total = total;
+  if (t==UI_TOUCH) {
+    m.touchX=slide;
+    m.touchY=total;
+  } else {
+    m.slideIndexOneBased=slide;
+    m.total=total;
+  }
   xQueueSend(uiQ, &m, 0);
 }
 
@@ -239,8 +248,7 @@ static void touchInit() {
   Serial.println("[TOUCH] init done");
 }
 
-static bool isTouchActive() {
-  uint16_t x, y;
+static bool isTouchActive(uint16_t &x,uint16_t &y) {
   bsp_touch_read();
   return bsp_touch_get_coordinates(&x, &y);
 }
@@ -286,6 +294,7 @@ static bool gWifiBeginInFlight = false;
 static uint32_t gWifiBeginMs = 0;
 
 static bool ensureWiFi() {
+  if (!Setup::saved.ssid[0]) return false;
   wl_status_t st = WiFi.status();
   if (st == WL_CONNECTED) {
     gWifiBeginInFlight = false;
@@ -302,14 +311,14 @@ static bool ensureWiFi() {
 
   enqueueUI(UI_WIFI, "Wi-Fi…");
   WiFi.mode(WIFI_STA);
-  WiFi.begin(wifiSSID, wifiPassword);
+  WiFi.begin(Setup::saved.ssid, Setup::saved.password);
   gWifiBeginInFlight = true;
   gWifiBeginMs = now;
   return false;
 }
 
 // ===================== HTTP =====================
-static bool httpGET_codeOnly(const String& url, int& code, String* bodyOut = nullptr) {
+static bool httpGET_codeOnly(const String& url, int& code, String* bodyOut) {
   WiFiClient client;
   client.setNoDelay(true);
   client.setTimeout(2);
@@ -420,7 +429,7 @@ static void pollSlideIndex() {
 // Keep this read-only request off the command task, including during timeouts.
 static void focusTask(void*) {
   for (;;) {
-    if (WiFi.status()==WL_CONNECTED) {
+    if (!Setup::active && Setup::saved.host[0] && WiFi.status()==WL_CONNECTED) {
       String payload;
       int code=0;
       char title[192]={};
@@ -453,6 +462,11 @@ void httpTask(void*) {
   TickType_t lastBgPoll = xTaskGetTickCount();
 
   for (;;) {
+    if (Setup::active) {
+      Setup::work();
+      vTaskDelay(pdMS_TO_TICKS(20));
+      continue;
+    }
     CmdMsg cmd;
     bool didWork = false;
 
@@ -469,6 +483,7 @@ void httpTask(void*) {
         continue;
       }
 
+      if (!Setup::saved.host[0]) continue;
       if (WiFi.status() == WL_CONNECTED) {
         gWifiBeginInFlight = false;
         enqueueUI(UI_WIFI, "OK");
@@ -520,13 +535,13 @@ void httpTask(void*) {
 
     if (nextForcedPoll && now >= nextForcedPoll) {
       nextForcedPoll = 0;
-      if (WiFi.status() == WL_CONNECTED) pollSlideIndex();
+      if (Setup::saved.host[0] && WiFi.status() == WL_CONNECTED) pollSlideIndex();
     }
 
     if (!didWork && (now - lastBgPoll) >= kPollIntervalTicks) {
       lastBgPoll = now;
-      if (WiFi.status() == WL_CONNECTED) pollSlideIndex();
-      else qsendCmd(CMD_NET_KICK);
+      if (WiFi.status() != WL_CONNECTED) qsendCmd(CMD_NET_KICK);
+      else if (Setup::saved.host[0]) pollSlideIndex();
     }
 
     vTaskDelay(pdMS_TO_TICKS(10));
@@ -545,21 +560,29 @@ void uiTask(void*) {
   static Ember::Model m,old;
   uint32_t titleStart=0;
   int titlePixels=0;
-  snprintf(m.server,sizeof(m.server),"%.16s:%.5s",PRO_HOST,PRO_PORT);
+  if (Setup::saved.host[0]) snprintf(m.server,sizeof(m.server),"%.24s:%u",Setup::saved.host,Setup::saved.port);
+  else strcpy(m.server,"Tap to choose server");
+  if (!Setup::saved.ssid[0]) Setup::browse(true);
+  bool autoFind=!Setup::saved.host[0] && Setup::saved.ssid[0];
   uint32_t expires=0;
   bool first=true;
   for (;;) {
     old=m;
     static UiMsg msg;
     bool moving=!m.details && m.link==Ember::Online && titlePixels>Ember::titleWidth;
-    if (xQueueReceive(uiQ,&msg,pdMS_TO_TICKS(moving?40:250))==pdTRUE) {
+    if (xQueueReceive(uiQ,&msg,pdMS_TO_TICKS(Setup::active?60:(moving?40:250)))==pdTRUE) {
       do {
         switch (msg.type) {
           case UI_TITLE:
             snprintf(m.title,sizeof(m.title),"%s",msg.text);
             break;
           case UI_TOUCH:
-            m.details=!m.details;
+            if (Setup::active) {
+              Setup::tap(msg.touchX,msg.touchY);
+              first=true;
+            } else if (m.details && msg.touchY>=93 && msg.touchY<208) {
+              Setup::browse(msg.touchY<150);
+            } else m.details=!m.details;
             break;
           case UI_BATT: {
             snprintf(m.volts,sizeof(m.volts),"%.14s",msg.text);
@@ -589,6 +612,11 @@ void uiTask(void*) {
         }
       } while (xQueueReceive(uiQ,&msg,0)==pdTRUE);
     }
+    if (autoFind && !Setup::active && WiFi.isConnected()) {
+      autoFind=false;
+      Setup::browse(false);
+    }
+    if (Setup::active) { Setup::draw(); continue; }
     if (m.notice[0] && (int32_t)(millis()-expires)>=0) m.notice[0]=0;
     if (WiFi.status()!=WL_CONNECTED) {
       m.link=Ember::Joining;
@@ -601,7 +629,7 @@ void uiTask(void*) {
       int rssi=WiFi.RSSI();
       m.signal=rssi>=-60?3:rssi>=-75?2:1;
       if (m.details) {
-        snprintf(m.network,sizeof(m.network),"%.20s",wifiSSID);
+        snprintf(m.network,sizeof(m.network),"%.20s",Setup::saved.ssid);
         snprintf(m.address,sizeof(m.address),"%s / %d dBm",WiFi.localIP().toString().c_str(),rssi);
       }
     }
@@ -737,6 +765,7 @@ void setup() {
 
   touchInit();
 
+  Setup::load();
   WiFi.setSleep(false);
   analogReadResolution(12);
 
@@ -744,8 +773,8 @@ void setup() {
   uiQ  = xQueueCreate(32, sizeof(UiMsg));
 
   xTaskCreatePinnedToCore(focusTask, "focus", 6144, nullptr, 1, &focusReader, 0);
-  xTaskCreatePinnedToCore(httpTask,  "httpTask",  6144, nullptr, 4, nullptr, 0);
-  xTaskCreatePinnedToCore(uiTask,    "uiTask",    4096, nullptr, 2, nullptr, 1);
+  xTaskCreatePinnedToCore(httpTask,  "httpTask",  8192, nullptr, 4, nullptr, 0);
+  xTaskCreatePinnedToCore(uiTask,    "uiTask",    6144, nullptr, 2, nullptr, 1);
   xTaskCreatePinnedToCore(sleepTask, "sleepTask", 3072, nullptr, 1, nullptr, 1);
   xTaskCreatePinnedToCore(battTask,  "battTask",  2048, nullptr, 1, nullptr, 1);
 
@@ -766,9 +795,10 @@ void loop() {
 
   static bool touching = false;
   static uint32_t lastTouch = 0;
-  if (isTouchActive()) {
+  uint16_t x,y;
+  if (isTouchActive(x,y)) {
     noteActivity();
-    if (!touching) enqueueUI(UI_TOUCH, nullptr);
+    if (!touching) enqueueUI(UI_TOUCH, nullptr,x,y);
     touching = true;
     lastTouch = millis();
   } else if (millis() - lastTouch > 120) {

@@ -133,7 +133,9 @@ static void details(const Model &m) {
     box(63,250,146,5,2,0x383533);
     box(63,250,146*m.battery/100,5,2,orange);
   }
-  text(font12,-1,304,"Tap to return",dim);
+  text(font12,-1,304,"Tap Wi-Fi or server to change",dim);
+  text(font15,212,125,">",orange);
+  text(font15,212,185,">",orange);
 }
 static void connection(const Model &m) {
   bool down=m.link==Offline;

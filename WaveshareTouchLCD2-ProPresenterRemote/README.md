@@ -8,11 +8,23 @@ A battery-powered handheld remote with six physical buttons, built on the [Waves
 
 The large number is the current slide. When ProPresenter returns a valid `total_cues` in `/v1/presentation/slide_index`, the display also shows the total and an orange progress bar. Both disappear when the total is unavailable. The remote uses the same 250 ms poll for both values.
 
-Tap the screen to view Wi-Fi, server and battery details. Tap again to return. The battery percentage is a rough voltage estimate between 3.3 and 4.2 V. Charging affects the reading. The footer shows the focused presentation name. Longer names scroll after a short pause. The blue up and down buttons move focus to the previous and next presentations. The number and progress bar still describe the active slide, which can belong to a different presentation.
+Tap the screen to view Wi-Fi, server and battery details. Tap the header or battery row to return. The battery percentage is a rough voltage estimate between 3.3 and 4.2 V. Charging affects the reading. The footer shows the focused presentation name. Longer names scroll after a short pause. The blue up and down buttons move focus to the previous and next presentations. The number and progress bar still describe the active slide, which can belong to a different presentation.
 
 The remote reads `/v1/presentation/focused` in a separate task every 1.5 seconds and after either blue button. A missing name leaves the footer blank. The display supports up to 191 printable ASCII characters, with unsupported characters shown as `?`.
 
 The renderer sends completed 16-row strips to the LCD, updating only changed regions. The generated Arimo Bold glyphs in `EmberFonts.h` are covered by [the SIL Open Font License](extras/Arimo-OFL.txt). To regenerate, install Pillow and run `python3 extras/fonts.py /path/to/Arimo.ttf` with [the variable font](https://github.com/google/fonts/tree/main/ofl/arimo).
+
+## Choose Wi-Fi and ProPresenter
+
+Tap the main screen, even while disconnected. Select either of the first two rows on the connection screen. The six physical buttons pause while the picker or keyboard is open. Use **Back** to leave setup.
+
+1. **Wi-Fi** scans for 2.4 GHz networks. Choose a network, type the password and tap **Join**. Confirm an open network without entering a password. Use **Other Wi-Fi** to type a hidden SSID. The lower-left keyboard button cycles between lowercase, uppercase and two symbol layouts. **sp** inserts a space.
+2. After a successful join the remote restarts. Changing SSID clears the old server selection and opens discovery once connected. A failed join keeps the previous saved settings.
+3. **ProPresenter** lists Bonjour advertisements for `_proapiv1ws._tcp`. Select an instance and tap **Test**. The remote checks the HTTP API on the advertised port. Enable Network in ProPresenter. The separate Remote feature is unnecessary.
+4. If discovery finds nothing, use **Manual** and enter an IPv4 address or hostname with the actual port, for example `192.168.1.100:50001`. Omitting the port selects 50001. The server must be reachable from this Wi-Fi network.
+5. A successful test saves the endpoint and restarts the remote. Discovery saves the resolved IPv4 address. If it changes, reopen the picker and select the server again.
+
+The ESP32 remembers one configuration in nonvolatile storage across sleep and power cycles. It overrides compiled defaults. Treat the board, flash dumps and preconfigured firmware as sensitive. Use trusted networks. The remote uses plain HTTP and does not support captive portal sign-in, enterprise credentials or 5 GHz-only access points. The keyboard covers printable ASCII.
 
 ## Buttons
 
@@ -34,7 +46,7 @@ Avoid GPIO 19 and 20 (USB) and GPIO 17 (reads permanently low on this board). **
 1. Install the **esp32** board package by Espressif (built with 3.3.5).
 2. Install the libraries **GFX Library for Arduino** (1.6.3) and **Arduino_JSON** (0.2.0).
 3. Copy the `bsp_cst816` touch library from Waveshare's ESP32-S3-Touch-LCD-2 demo download into your Arduino `libraries` folder. It isn't in the Library Manager.
-4. Copy `secrets.example.h` to `secrets.h` and fill in your Wi-Fi and ProPresenter details. Git ignores `secrets.h`.
+4. Optional preconfiguration: copy `secrets.example.h` to `secrets.h` and edit the copy. Git ignores it. Without this file, a new device starts in Wi-Fi setup.
 5. Select the **ESP32S3 Dev Module** board and set **USB CDC On Boot: Enabled**. Leave the other options at their defaults.
 6. Upload.
 
