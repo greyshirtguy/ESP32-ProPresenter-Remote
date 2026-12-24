@@ -582,7 +582,9 @@ void uiTask(void*) {
               first=true;
             } else if (m.details && msg.touchY>=93 && msg.touchY<208) {
               Setup::browse(msg.touchY<150);
-            } else m.details=!m.details;
+            } else if (m.details || Ember::isHeaderItem(msg.touchX,msg.touchY)) {
+              m.details=!m.details;
+            }
             break;
           case UI_BATT: {
             snprintf(m.volts,sizeof(m.volts),"%.14s",msg.text);

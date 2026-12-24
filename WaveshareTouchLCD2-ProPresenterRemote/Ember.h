@@ -19,6 +19,11 @@ struct Model {
 // Composite complete strips before touching the LCD. A 240 x 320 framebuffer
 // would take 150 KiB on this board with PSRAM disabled.
 constexpr int W = 240, H = 320, Rows = 16;
+constexpr int headerHeight = 48;
+// Allow finger padding around the Remote label and the two status icons.
+constexpr bool isHeaderItem(int x, int y) {
+  return y>=0 && y<headerHeight && x>=0 && x<W && (x<120 || x>=152);
+}
 static uint16_t pixels[W*Rows];
 static int top;
 using Color = uint32_t;
@@ -206,7 +211,7 @@ static void compose(const Model &m,int y) {
     int d=noise[j&3][x&3];
     pixels[j*W+x]=pack(color+(d<<16)+((d/2)<<8)+d);
   }
-  if(y<48) header(m);
+  if(y<headerHeight) header(m);
   if(m.details) details(m);
   else if(m.link==Online) mainScreen(m);
   else connection(m);

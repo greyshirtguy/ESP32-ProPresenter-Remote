@@ -15,6 +15,12 @@ static Frame render(Model m) {
 }
 
 int main() {
+  assert(isHeaderItem(22,24) && isHeaderItem(84,24));
+  assert(isHeaderItem(179,24) && isHeaderItem(212,24));
+  assert(!isHeaderItem(135,24));
+  assert(isHeaderItem(160,47) && !isHeaderItem(160,48));
+  assert(!isHeaderItem(240,24) && !isHeaderItem(10,-1));
+  for(int y=48;y<H;y++) for(int x=0;x<W;x++) assert(!isHeaderItem(x,y));
   Model m;
   m.link=Online;
   m.total=40;
