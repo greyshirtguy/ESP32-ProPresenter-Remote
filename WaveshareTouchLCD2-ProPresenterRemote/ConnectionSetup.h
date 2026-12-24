@@ -2,25 +2,51 @@
 #include <Preferences.h>
 #include <ESPmDNS.h>
 #include <atomic>
+#include "Profiles.h"
 
 extern Arduino_GFX *gfx;
 namespace Setup {
-struct Config {
-  char ssid[33], password[65], host[64];
-  uint16_t port;
-};
-static Config saved{WIFI_SSID,WIFI_PASSWORD,PRO_HOST,(uint16_t)atoi(PRO_PORT)}, candidate;
+static Profiles profiles;
+static Config candidate;
+static std::atomic<int> current{0};
+// Resume at the same venue after deep sleep without writing flash each wake.
+RTC_DATA_ATTR static int lastConnected=0;
+static const Config &saved() { return profiles.entries[current.load()]; }
 static void load() {
+  profiles.put(Config{WIFI_SSID,WIFI_PASSWORD,PRO_HOST,(uint16_t)atoi(PRO_PORT)});
   Preferences prefs;
   if (prefs.begin("ember",false)) {
-    if (prefs.isKey("config") && prefs.getBytesLength("config")==sizeof(saved))
-      prefs.getBytes("config",&saved,sizeof(saved));
+    if (prefs.isKey("profiles") && prefs.getBytesLength("profiles")==sizeof(profiles)) {
+      prefs.getBytes("profiles",&profiles,sizeof(profiles));
+    } else if (prefs.isKey("config") && prefs.getBytesLength("config")==sizeof(Config)) {
+      Config previous{};
+      prefs.getBytes("config",&previous,sizeof(previous));
+      profiles.put(previous);
+    }
     prefs.end();
   }
+  if(lastConnected>=0 && lastConnected<Profiles::limit && profiles.entries[lastConnected].ssid[0])
+    current=lastConnected;
   WiFi.persistent(false);
+  WiFi.setAutoReconnect(false);
 }
-enum Page { Closed, Networks, Servers, Name, Password, Endpoint, Confirm };
-enum Job { Idle, Scan, Discover, Join, Verify, Finished };
+// Called only by the command task while disconnected. Give the preferred
+// network a direct attempt before scanning. Never roam off a working link.
+static void retryNetwork() {
+  WiFi.disconnect();
+  delay(150);
+  unsigned visible=0;
+  int n=WiFi.scanNetworks(false,false);
+  for(int i=0;i<n;i++) {
+    int k=profiles.find(WiFi.SSID(i).c_str());
+    if(k>=0 && (WiFi.encryptionType(i)==WIFI_AUTH_OPEN)==(!profiles.entries[k].password[0]))
+      visible|=1u<<k;
+  }
+  WiFi.scanDelete();
+  current=profiles.nextVisible(current.load(),visible);
+}
+enum Page { Closed, Networks, Servers, Name, Password, Endpoint, Confirm, Keypad, Playlist };
+enum Job { Idle, Scan, Discover, Join, Verify, Jump, LoadList, Focus, Finished };
 static Page page=Closed;
 static std::atomic<Job> job{Idle};
 static std::atomic<bool> active{false};
@@ -29,7 +55,7 @@ struct Entry {
   int value;
   bool open;
 };
-static Entry list[48];
+static Entry list[96];
 static int count, first, keyboard;
 static String input, message;
 static bool showPassword, dirty;
@@ -65,13 +91,18 @@ static void exitMenu() {
   active=false;
 }
 static void saveAndRestart() {
+  static Profiles updated;
+  updated=profiles;
+  updated.put(candidate);
   Preferences prefs;
   if (!prefs.begin("ember",false) ||
-      prefs.putBytes("config",&candidate,sizeof(candidate))!=sizeof(candidate)) {
+      prefs.putBytes("profiles",&updated,sizeof(updated))!=sizeof(updated)) {
     message="Could not save settings";
     return;
   }
+  if(prefs.isKey("config")) prefs.remove("config");
   prefs.end();
+  lastConnected=0;
   Serial.println("[Setup] Saved. Restarting");
   ESP.restart();
 }
@@ -125,14 +156,14 @@ static void join() {
   while(millis()-start<15000) {
     if(WiFi.isConnected() && WiFi.SSID()==candidate.ssid) {
       // A server address on another LAN may refer to a different machine.
-      if(strcmp(candidate.ssid,saved.ssid)) candidate.host[0]=0;
+      profiles.restoreServer(candidate);
       saveAndRestart();
       break;
     }
     delay(100);
   }
   WiFi.disconnect();
-  if(saved.ssid[0]) WiFi.begin(saved.ssid,saved.password);
+  if(saved().ssid[0]) WiFi.begin(saved().ssid,saved().password);
   if(!message.length()) message="Join failed. Check password";
 }
 static bool parseEndpoint(String value) {
@@ -149,11 +180,20 @@ static bool parseEndpoint(String value) {
   candidate.port=n;
   return true;
 }
+static void button(int x,int y,int w,int h,const char *label,bool selected=false) {
+  using namespace Ember;
+  box(x,y,w,h,6,selected?orange:0x242122);
+  int len=0;
+  for(auto s=label;*s;s++) len+=width(font12,glyph(font12,*s));
+  text(font12,x+(w-len)/2,y+h/2+4,label,selected?bg:white);
+}
+#include "Navigation.h"
 // Only the HTTP task owns network operations. The UI hands off the candidate
 // while a job is running and reads the result after the atomic Finished flag.
 static void work() {
   Job j=job.load();
   if(j==Idle || j==Finished) return;
+  if(j==LoadList || j==Jump || j==Focus) navigationAction(j);
   if(j==Scan) scanWifi();
   if(j==Discover) discover();
   if(j==Join) join();
@@ -196,6 +236,7 @@ static void submit() {
 static void tap(int x,int y) {
   if(job!=Idle || x>=240 || y>=320) return;
   dirty=true;
+  if(page==Keypad || page==Playlist) {navigationTap(x,y);return;}
   if(y<44 && x<65) {
     if(page==Networks || page==Servers) exitMenu();
     else {page=page==Endpoint?Servers:Networks;input="";message="";}
@@ -205,14 +246,14 @@ static void tap(int x,int y) {
     bool wifi=page==Networks;
     if(y>=270) {
       if(x<112) browse(wifi);
-      else { candidate=saved; edit(wifi?Name:Endpoint); }
+      else { candidate=saved(); edit(wifi?Name:Endpoint); }
     } else if(y>=224) {
       if(x<100 && first>=4) first-=4;
       if(x>=140 && first+4<count) first+=4;
     } else if(y>=48) {
       int i=first+(y-48)/44;
       if(i>=count) return;
-      candidate=saved;
+      candidate=saved();
       if(wifi) {
         list[i].name.toCharArray(candidate.ssid,sizeof(candidate.ssid));
         candidate.password[0]=0;
@@ -234,24 +275,22 @@ static void tap(int x,int y) {
     else submit();
   }
 }
-static void button(int x,int y,int w,int h,const char *label,bool selected=false) {
-  using namespace Ember;
-  box(x,y,w,h,6,selected?orange:0x242122);
-  int len=0;
-  for(auto s=label;*s;s++) len+=width(font12,glyph(font12,*s));
-  text(font12,x+(w-len)/2,y+h/2+4,label,selected?bg:white);
-}
 static void render(int y,Job j) {
   using namespace Ember;
   top=y;
   for(auto &px:pixels) px=pack(bg);
   bool wifi=page==Networks;
   if(j!=Idle) {
+    if(j==LoadList || j==Jump || j==Focus) {
+      text(font15,-1,148,j==LoadList?"Loading playlist...":j==Jump?"Jumping...":"Setting focus...",orange);
+      return;
+    }
     text(font15,-1,148,j==Scan?"Scanning Wi-Fi...":j==Discover?"Finding ProPresenter...":
          j==Join?"Joining Wi-Fi...":"Checking API...",orange);
     text(font12,-1,178,j==Join || j==Verify?"Restarts on success":"Looking on this network",dim);
     return;
   }
+  if(page==Keypad || page==Playlist) {navigationScreen();return;}
   button(5,5,55,34,"< Back");
   text(font15,68,27,wifi?"Wi-Fi":page==Servers?"ProPresenter":page==Password?"Password":
        page==Name?"Network name":page==Confirm?"Open network":"Server address",orange);
@@ -299,7 +338,11 @@ static void render(int y,Job j) {
 }
 static void draw() {
   Job j=job.load();
-  if(j==Finished) {job=Idle;j=Idle;dirty=true;}
+  if(j==Finished) {
+    job=Idle;
+    if(completed) {completed=false;exitMenu();return;}
+    j=Idle;dirty=true;
+  }
   if(!dirty) return;
   dirty=false;
   for(int y=0;y<320;y+=Ember::Rows) {

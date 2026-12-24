@@ -73,9 +73,10 @@ static const int kBacklightOff = 0;
 
 // ===================== WIFI / PROPRESENTER =====================
 static bool httpGET_codeOnly(const String&, int&, String* = nullptr);
+static inline String baseUrl();
 #include "ConnectionSetup.h"
 static inline String baseUrl() {
-  return String("http://") + Setup::saved.host + ":" + Setup::saved.port;
+  return String("http://") + Setup::saved().host + ":" + Setup::saved().port;
 }
 
 // ===================== QUEUES =====================
@@ -210,6 +211,8 @@ static inline void noteActivity() {
 
 static inline void qsendCmd(CmdType t) {
   if (Setup::active) return;
+  // Never queue a button press during a scan for delivery on a different LAN.
+  if (t!=CMD_NET_KICK && t!=CMD_POLL && !WiFi.isConnected()) return;
   CmdMsg c{t};
   xQueueSend(cmdQ, &c, 0);
 }
@@ -294,7 +297,7 @@ static bool gWifiBeginInFlight = false;
 static uint32_t gWifiBeginMs = 0;
 
 static bool ensureWiFi() {
-  if (!Setup::saved.ssid[0]) return false;
+  if (!Setup::saved().ssid[0]) return false;
   wl_status_t st = WiFi.status();
   if (st == WL_CONNECTED) {
     gWifiBeginInFlight = false;
@@ -302,18 +305,16 @@ static bool ensureWiFi() {
   }
 
   uint32_t now = millis();
-  if (gWifiBeginInFlight && (now - gWifiBeginMs) < 5000) return false;
+  const bool multiple=Setup::profiles.entries[1].ssid[0];
+  if (gWifiBeginInFlight && (now - gWifiBeginMs) < (multiple?8500u:5000u)) return false;
 
-  if (st == WL_IDLE_STATUS) {
-    gWifiBeginInFlight = true;
-    return false;
-  }
+  if (gWifiBeginInFlight && multiple) Setup::retryNetwork();
 
   enqueueUI(UI_WIFI, "Wi-Fi…");
   WiFi.mode(WIFI_STA);
-  WiFi.begin(Setup::saved.ssid, Setup::saved.password);
+  WiFi.begin(Setup::saved().ssid, Setup::saved().password);
   gWifiBeginInFlight = true;
-  gWifiBeginMs = now;
+  gWifiBeginMs = millis();
   return false;
 }
 
@@ -409,9 +410,11 @@ static void pollSlideIndex() {
     return;
   }
   int slide = -1, total = 0;
+  String uuid;
   if (obj.hasOwnProperty("presentation_index")) {
     JSONVar pi = obj["presentation_index"];
     if (JSON.typeof(pi) == "object") {
+      uuid=Setup::stringField(pi["presentation_id"]["uuid"]);
       if (pi.hasOwnProperty("index") && JSON.typeof(pi["index"]) == "number") {
         int index = (int)pi["index"];
         if (index >= 0 && index < 9999) slide = index + 1;
@@ -422,14 +425,14 @@ static void pollSlideIndex() {
       }
     }
   }
-  enqueueUI(UI_SLIDE, nullptr, slide, total);
+  enqueueUI(UI_SLIDE, uuid.c_str(), slide, total);
 }
 
 // Focus can move independently of the slide currently on the output.
 // Keep this read-only request off the command task, including during timeouts.
 static void focusTask(void*) {
   for (;;) {
-    if (!Setup::active && Setup::saved.host[0] && WiFi.status()==WL_CONNECTED) {
+    if (!Setup::active && Setup::saved().host[0] && WiFi.status()==WL_CONNECTED) {
       String payload;
       int code=0;
       char title[192]={};
@@ -483,7 +486,7 @@ void httpTask(void*) {
         continue;
       }
 
-      if (!Setup::saved.host[0]) continue;
+      if (!Setup::saved().host[0]) continue;
       if (WiFi.status() == WL_CONNECTED) {
         gWifiBeginInFlight = false;
         enqueueUI(UI_WIFI, "OK");
@@ -535,13 +538,13 @@ void httpTask(void*) {
 
     if (nextForcedPoll && now >= nextForcedPoll) {
       nextForcedPoll = 0;
-      if (Setup::saved.host[0] && WiFi.status() == WL_CONNECTED) pollSlideIndex();
+      if (Setup::saved().host[0] && WiFi.status() == WL_CONNECTED) pollSlideIndex();
     }
 
     if (!didWork && (now - lastBgPoll) >= kPollIntervalTicks) {
       lastBgPoll = now;
       if (WiFi.status() != WL_CONNECTED) qsendCmd(CMD_NET_KICK);
-      else if (Setup::saved.host[0]) pollSlideIndex();
+      else if (Setup::saved().host[0]) pollSlideIndex();
     }
 
     vTaskDelay(pdMS_TO_TICKS(10));
@@ -558,12 +561,14 @@ static void paint(const Ember::Model &m, int start, int end) {
 
 void uiTask(void*) {
   static Ember::Model m,old;
+  static char activeId[40];
   uint32_t titleStart=0;
   int titlePixels=0;
-  if (Setup::saved.host[0]) snprintf(m.server,sizeof(m.server),"%.24s:%u",Setup::saved.host,Setup::saved.port);
+  if (Setup::saved().host[0]) snprintf(m.server,sizeof(m.server),"%.24s:%u",Setup::saved().host,Setup::saved().port);
   else strcpy(m.server,"Tap to choose server");
-  if (!Setup::saved.ssid[0]) Setup::browse(true);
-  bool autoFind=!Setup::saved.host[0] && Setup::saved.ssid[0];
+  if (!Setup::saved().ssid[0]) Setup::browse(true);
+  int profile=Setup::current.load();
+  bool autoFind=!Setup::saved().host[0] && Setup::saved().ssid[0];
   uint32_t expires=0;
   bool first=true;
   for (;;) {
@@ -584,6 +589,12 @@ void uiTask(void*) {
               Setup::browse(msg.touchY<150);
             } else if (m.details || Ember::isHeaderItem(msg.touchX,msg.touchY)) {
               m.details=!m.details;
+            } else if (m.link==Ember::Online && msg.touchY>=276) {
+              Setup::openList();
+              first=true;
+            } else if (m.link==Ember::Online && m.total>0 && msg.touchY>=80 && msg.touchY<212) {
+              Setup::openJump(m.total,activeId);
+              first=true;
             }
             break;
           case UI_BATT: {
@@ -595,6 +606,7 @@ void uiTask(void*) {
           }
           case UI_SLIDE:
             m.link=Ember::Online;
+            strlcpy(activeId,msg.text,sizeof(activeId));
             m.slide=msg.slideIndexOneBased;
             m.total=msg.total;
             break;
@@ -614,11 +626,30 @@ void uiTask(void*) {
         }
       } while (xQueueReceive(uiQ,&msg,0)==pdTRUE);
     }
+    int selected=Setup::current.load();
+    if(profile!=selected) {
+      profile=selected;
+      const auto &cfg=Setup::profiles.entries[profile];
+      m=Ember::Model{};
+      if(cfg.host[0]) snprintf(m.server,sizeof(m.server),"%.24s:%u",cfg.host,cfg.port);
+      else strcpy(m.server,"Tap to choose server");
+      autoFind=!cfg.host[0];
+      first=true;
+    }
+    if (!Setup::active && WiFi.isConnected()) Setup::lastConnected=profile;
     if (autoFind && !Setup::active && WiFi.isConnected()) {
       autoFind=false;
       Setup::browse(false);
     }
-    if (Setup::active) { Setup::draw(); continue; }
+    if (Setup::active) {
+      Setup::draw();
+      if (!Setup::active) {
+        first=true;
+        qsendCmd(CMD_POLL);
+        if(focusReader) xTaskNotifyGive(focusReader);
+      }
+      continue;
+    }
     if (m.notice[0] && (int32_t)(millis()-expires)>=0) m.notice[0]=0;
     if (WiFi.status()!=WL_CONNECTED) {
       m.link=Ember::Joining;
@@ -631,7 +662,7 @@ void uiTask(void*) {
       int rssi=WiFi.RSSI();
       m.signal=rssi>=-60?3:rssi>=-75?2:1;
       if (m.details) {
-        snprintf(m.network,sizeof(m.network),"%.20s",Setup::saved.ssid);
+        snprintf(m.network,sizeof(m.network),"%.20s",Setup::saved().ssid);
         snprintf(m.address,sizeof(m.address),"%s / %d dBm",WiFi.localIP().toString().c_str(),rssi);
       }
     }

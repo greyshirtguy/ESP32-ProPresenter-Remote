@@ -8,23 +8,33 @@ A battery-powered handheld remote with six physical buttons, built on the [Waves
 
 The large number is the current slide. When ProPresenter returns a valid `total_cues` in `/v1/presentation/slide_index`, the display also shows the total and an orange progress bar. Both disappear when the total is unavailable. The remote uses the same 250 ms poll for both values.
 
-Tap the Remote logo or label, Wi-Fi icon or battery icon in the top bar to view connection details. Taps below the top bar on the main screen are reserved for future controls. Tap the header or battery row to return. The battery percentage is a rough voltage estimate between 3.3 and 4.2 V. Charging affects the reading. The footer shows the focused presentation name. Longer names scroll after a short pause. The blue up and down buttons move focus to the previous and next presentations. The number and progress bar still describe the active slide, which can belong to a different presentation.
+Tap the Remote logo or label, Wi-Fi icon or battery icon in the top bar to view connection details. Tap the large number to jump to a slide or the presentation name to browse the focused playlist. Tap the header or battery row to return. The battery percentage is a rough voltage estimate between 3.3 and 4.2 V. Charging affects the reading. The footer shows the focused presentation name. Longer names scroll after a short pause. The blue up and down buttons move focus to the previous and next presentations. The number and progress bar still describe the active slide, which can belong to a different presentation.
 
 The remote reads `/v1/presentation/focused` in a separate task every 1.5 seconds and after either blue button. A missing name leaves the footer blank. The display supports up to 191 printable ASCII characters, with unsupported characters shown as `?`.
 
 The renderer sends completed 16-row strips to the LCD, updating only changed regions. The generated Arimo Bold glyphs in `EmberFonts.h` are covered by [the SIL Open Font License](extras/Arimo-OFL.txt). To regenerate, install Pillow and run `python3 extras/fonts.py /path/to/Arimo.ttf` with [the variable font](https://github.com/google/fonts/tree/main/ofl/arimo).
+
+## Slide and playlist controls
+
+- Tap the **slide number**, enter a number from 1 to the displayed total and tap **Go**. This changes the active presentation output. The remote checks the active presentation ID and total again before sending the command. No keypad is offered without a valid total.
+- Tap the **presentation name** to browse the focused playlist. Select a row and tap **Focus**. Like the blue buttons, this changes focus without triggering a slide. The remote lists up to 96 visible presentations and skips headers and other item types. The orange marker shows the current focus. Repeated entries pointing to the same presentation use the same presentation UUID for focus.
+- **Back** cancels. The six physical controls pause while either selector is open. Close the selector to resume live updates.
 
 ## Choose Wi-Fi and ProPresenter
 
 Tap the Remote label or a status icon in the top bar, even while disconnected. Select either of the first two rows on the connection screen. The six physical buttons pause while the picker or keyboard is open. Use **Back** to leave setup.
 
 1. **Wi-Fi** scans for 2.4 GHz networks. Choose a network, type the password and tap **Join**. Confirm an open network without entering a password. Use **Other Wi-Fi** to type a hidden SSID. The lower-left keyboard button cycles between lowercase, uppercase and two symbol layouts. **sp** inserts a space.
-2. After a successful join the remote restarts. Changing SSID clears the old server selection and opens discovery once connected. A failed join keeps the previous saved settings.
+2. After a successful join the remote restarts. A new SSID opens discovery once connected. A known SSID restores its own saved server. A failed join keeps the previous saved settings.
 3. **ProPresenter** lists Bonjour advertisements for `_proapiv1ws._tcp`. Select an instance and tap **Test**. The remote checks the HTTP API on the advertised port. Enable Network in ProPresenter. The separate Remote feature is unnecessary.
 4. If discovery finds nothing, use **Manual** and enter an IPv4 address or hostname with the actual port, for example `192.168.1.100:50001`. Omitting the port selects 50001. The server must be reachable from this Wi-Fi network.
 5. A successful test saves the endpoint and restarts the remote. Discovery saves the resolved IPv4 address. If it changes, reopen the picker and select the server again.
 
-The ESP32 remembers one configuration in nonvolatile storage across sleep and power cycles. It overrides compiled defaults. Treat the board, flash dumps and preconfigured firmware as sensitive. Use trusted networks. The remote uses plain HTTP and does not support captive portal sign-in, enterprise credentials or 5 GHz-only access points. The keyboard covers printable ASCII.
+The ESP32 stores up to eight Wi-Fi profiles by exact SSID, each with its own password and ProPresenter host and port. Configure home and church once each. The remote tries the preferred network directly and scans for another saved network if it cannot connect after 8.5 seconds. It stays on an established Wi-Fi connection even when ProPresenter is offline. It never joins a previously unknown network automatically.
+
+The original single configuration and optional compiled defaults seed the list on upgrade. Saving a ninth network replaces the least recently saved entry. Stored profiles override compiled defaults. Two venues with the same SSID share one profile.
+
+Treat the board, flash dumps and preconfigured firmware as sensitive. Use trusted networks. The remote uses plain HTTP and does not support captive portal sign-in, enterprise credentials or 5 GHz-only access points. The keyboard covers printable ASCII.
 
 ## Buttons
 
