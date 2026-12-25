@@ -1,6 +1,6 @@
 #pragma once
 // Included inside Setup. Jobs run on the command task, drawing on the UI task.
-static String activeId, playlistName, playlistId, focusedItem;
+static String activeId, playlistName, playlistId, focusedItem, liveItem;
 static int slideLimit, chosen;
 static bool completed;
 static bool uuidOK(const String &s) {
@@ -21,16 +21,58 @@ static bool getJson(const String &path,JSONVar &out) {
   out=JSON.parse(body);
   return JSON.typeof(out)=="object";
 }
+// ProPresenter 21.4 can have an active playlist item while the operator
+// is viewing a library. Only the presentation destination drives this remote.
+struct PlaylistContext {
+  String active, item, focused, selection;
+};
+static bool playlistContext(PlaylistContext &ctx) {
+  JSONVar active,focus;
+  if(!getJson("/v1/playlist/active",active)) return false;
+  JSONVar main=active["presentation"];
+  if(JSON.typeof(main)=="object") {
+    ctx.item=stringField(main["item"]["uuid"]);
+    if(uuidOK(ctx.item)) ctx.active=stringField(main["playlist"]["uuid"]);
+  }
+  if(getJson("/v1/playlist/focused",focus)) {
+    ctx.focused=stringField(focus["playlist"]["uuid"]);
+    ctx.selection=stringField(focus["item"]["uuid"]);
+  }
+  return true;
+}
+static bool focusActivePlaylist(const String &playlist,const String &item) {
+  int code=0;
+  if(!httpGET_codeOnly(baseUrl()+"/v1/playlist/active/presentation/focus",code) || code!=204)
+    return false;
+  // 21.4 acknowledges before its UI has necessarily moved. Retry reads only.
+  for(int i=0;i<3;i++) {
+    delay(75);
+    JSONVar focus;
+    if(!getJson("/v1/playlist/focused",focus)) return false;
+    if(stringField(focus["playlist"]["uuid"])==playlist &&
+       stringField(focus["item"]["uuid"])==item) return true;
+  }
+  return false;
+}
+static bool prepareBrowse() {
+  PlaylistContext ctx;
+  if(!playlistContext(ctx)) return false;
+  if(!uuidOK(ctx.active)) return uuidOK(ctx.focused);
+  if(ctx.active==ctx.focused && uuidOK(ctx.selection)) return true;
+  return focusActivePlaylist(ctx.active,ctx.item);
+}
 static void loadPlaylist() {
   count=first=0;
   chosen=-1;
   playlistName="";
   playlistId="";
   {
-    JSONVar focus;
-    if(!getJson("/v1/playlist/focused",focus)) { message="No focused playlist"; return; }
-    playlistId=stringField(focus["playlist"]["uuid"]);
-    focusedItem=stringField(focus["item"]["uuid"]);
+    PlaylistContext ctx;
+    if(!playlistContext(ctx)) {message="Cannot check playlist";return;}
+    playlistId=uuidOK(ctx.active)?ctx.active:ctx.focused;
+    if(!uuidOK(playlistId)) {message="Select a playlist in Pro";return;}
+    focusedItem=ctx.focused==playlistId?ctx.selection:String();
+    liveItem=ctx.item;
   }
   JSONVar playlist;
   if(!uuidOK(playlistId) || !getJson("/v1/playlist/"+playlistId,playlist) ||
@@ -47,7 +89,7 @@ static void loadPlaylist() {
     if(!uuidOK(uuid)) continue;
     if(count>=int(sizeof(list)/sizeof(list[0]))) {message="First 96 presentations";break;}
     bool currentItem=uuid==focusedItem;
-    if(currentItem) first=(count/5)*5;
+    if(currentItem || (!uuidOK(focusedItem) && uuid==liveItem)) first=(count/5)*5;
     list[count++]={stringField(item["id"]["name"]),uuid,i,currentItem};
   }
   if(!count) message="No presentations";
@@ -84,8 +126,25 @@ static void navigationAction(Job j) {
     path=route+"/"+String(index)+"/trigger";
   }
   int code=0;
-  if(httpGET_codeOnly(baseUrl()+path,code) && code==204) completed=true;
-  else message="Failed. Check ProPresenter";
+  if(!httpGET_codeOnly(baseUrl()+path,code) || code!=204) {
+    message="Failed. Check ProPresenter";
+    return;
+  }
+  // Never retry a trigger. An explicit playlist trigger can leave the old
+  // selection in the UI, even when the new item is already on screen.
+  if(j==TriggerItem) {
+    delay(300);
+    JSONVar active;
+    if(!getJson("/v1/playlist/active",active) ||
+       stringField(active["presentation"]["playlist"]["uuid"])!=playlistId ||
+       stringField(active["presentation"]["item"]["uuid"])!=list[chosen].address ||
+       !focusActivePlaylist(playlistId,list[chosen].address)) {
+      chosen=-1;
+      message="Sent. Check focus in Pro";
+      return;
+    }
+  }
+  completed=true;
 }
 static void openJump(int total,const char *uuid) {
   activeId=uuid;
@@ -144,8 +203,9 @@ static void navigationScreen() {
       char number[12];
       snprintf(number,sizeof(number),"%d",e.value+1);
       text(font12,12,row+23,number,e.open?orange:dim);
+      if(e.address==liveItem) box(225,row+14,8,8,4,0x65df98);
       if(e.open) box(6,row+5,3,27,1,orange);
-      text(font15,43,row+23,e.name.c_str(),white);
+      text(font15,43,row+23,e.name.c_str(),white,0,false,20);
     }
     if(first) button(4,272,60,42,"Prev");
     if(count>first+5) button(176,272,60,42,"Next");

@@ -344,11 +344,14 @@ static bool httpGET_codeOnly(const String& url, int& code, String* bodyOut) {
 }
 
 // ===================== PROPRESENTER ACTIONS =====================
+static bool atLastSlide=false, atFirstSlide=false;
 static void triggerNext() {
   enqueueUI(UI_STATUS, "NEXT…");
   int code = 0;
-  if (httpGET_codeOnly(baseUrl() + "/v1/trigger/next", code, nullptr) && code == HTTP_CODE_NO_CONTENT) {
+  if (httpGET_codeOnly(baseUrl() + "/v1/presentation/active/next/trigger", code, nullptr) && code == HTTP_CODE_NO_CONTENT) {
     enqueueUI(UI_STATUS, "NEXT OK");
+  } else if (code==404 && atLastSlide) {
+    enqueueUI(UI_STATUS, "Last slide");
   } else {
     char buf[64]; snprintf(buf, sizeof(buf), "NEXT fail %d", code);
     enqueueUI(UI_STATUS, buf);
@@ -358,8 +361,10 @@ static void triggerNext() {
 static void triggerPrev() {
   enqueueUI(UI_STATUS, "PREV…");
   int code = 0;
-  if (httpGET_codeOnly(baseUrl() + "/v1/trigger/previous", code, nullptr) && code == HTTP_CODE_NO_CONTENT) {
+  if (httpGET_codeOnly(baseUrl() + "/v1/presentation/active/previous/trigger", code, nullptr) && code == HTTP_CODE_NO_CONTENT) {
     enqueueUI(UI_STATUS, "PREV OK");
+  } else if (code==404 && atFirstSlide) {
+    enqueueUI(UI_STATUS, "First slide");
   } else {
     char buf[64]; snprintf(buf, sizeof(buf), "PREV fail %d", code);
     enqueueUI(UI_STATUS, buf);
@@ -387,12 +392,13 @@ static void triggerClearAll() {
   triggerSimpleAction("CLEAR ALL…", "CLEAR ALL OK", "CLEAR ALL fail", "/v1/clear/group/Clear%20All/trigger");
 }
 
-static void triggerFocusPrev() {
-  triggerSimpleAction("FOCUS PREV…", "FOCUS PREV OK", "FOCUS PREV fail", "/v1/presentation/previous/focus");
-}
-
-static void triggerFocusNext() {
-  triggerSimpleAction("FOCUS NEXT…", "FOCUS NEXT OK", "FOCUS NEXT fail", "/v1/presentation/next/focus");
+static void browsePresentation(bool next) {
+  if(!Setup::prepareBrowse()) {
+    enqueueUI(UI_STATUS,"Playlist focus fail");
+    return;
+  }
+  if(next) triggerSimpleAction("FOCUS NEXT...", "FOCUS NEXT OK", "FOCUS NEXT fail", "/v1/presentation/next/focus");
+  else triggerSimpleAction("FOCUS PREV...", "FOCUS PREV OK", "FOCUS PREV fail", "/v1/presentation/previous/focus");
 }
 
 static void pollSlideIndex() {
@@ -425,6 +431,8 @@ static void pollSlideIndex() {
       }
     }
   }
+  atLastSlide=slide>0 && slide==total;
+  atFirstSlide=slide==1;
   enqueueUI(UI_SLIDE, uuid.c_str(), slide, total);
 }
 
@@ -514,13 +522,13 @@ void httpTask(void*) {
           break;
 
         case CMD_FOCUS_PREV:
-          triggerFocusPrev();
+          browsePresentation(false);
           if (focusReader) xTaskNotifyGive(focusReader);
           nextForcedPoll = xTaskGetTickCount() + kAfterTriggerDelay;
           break;
 
         case CMD_FOCUS_NEXT:
-          triggerFocusNext();
+          browsePresentation(true);
           if (focusReader) xTaskNotifyGive(focusReader);
           nextForcedPoll = xTaskGetTickCount() + kAfterTriggerDelay;
           break;
@@ -614,7 +622,10 @@ void uiTask(void*) {
             m.link=Ember::Offline;
             break;
           case UI_STATUS:
-            if (strstr(msg.text,"fail") || strstr(msg.text," OK")) {
+            if (!strcmp(msg.text,"First slide") || !strcmp(msg.text,"Last slide")) {
+              strlcpy(m.notice,msg.text,sizeof(m.notice));
+              expires=millis()+900;
+            } else if (strstr(msg.text,"fail") || strstr(msg.text," OK")) {
               bool failed=strstr(msg.text,"fail")!=nullptr;
               if (failed || !strncmp(msg.text,"CLEAR",5)) {
                 snprintf(m.notice,sizeof(m.notice),"%.36s",msg.text);

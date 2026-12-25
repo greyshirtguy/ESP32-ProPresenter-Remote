@@ -8,7 +8,7 @@ A battery-powered handheld remote with six physical buttons, built on the [Waves
 
 The large number is the current slide. When ProPresenter returns a valid `total_cues` in `/v1/presentation/slide_index`, the display also shows the total and an orange progress bar. Both disappear when the total is unavailable. The remote uses the same 250 ms poll for both values.
 
-Tap the Remote logo or label, Wi-Fi icon or battery icon in the top bar to view connection details. Tap the large number to jump to a slide or the presentation name to browse the focused playlist. Tap the header or battery row to return. The battery percentage is a rough voltage estimate between 3.3 and 4.2 V. Charging affects the reading. The footer shows the focused presentation name. Longer names scroll after a short pause. The blue up and down buttons move focus to the previous and next presentations. The number and progress bar still describe the active slide, which can belong to a different presentation.
+Tap the Remote logo or label, Wi-Fi icon or battery icon in the top bar to view connection details. Tap the large number to jump to a slide or the presentation name to browse the focused playlist. Tap the header or battery row to return. The battery percentage is a rough voltage estimate between 3.3 and 4.2 V. Charging affects the reading. The footer shows the focused presentation name. Longer names scroll after a short pause. The blue up and down buttons browse presentations without firing cues. When a playlist item is active and focus has moved to the library or another playlist, the remote restores the active item before browsing. The number and progress bar still describe the active slide, which can belong to a different presentation.
 
 The remote reads `/v1/presentation/focused` in a separate task every 1.5 seconds and after either blue button. A missing name leaves the footer blank. The display supports up to 191 printable ASCII characters, with unsupported characters shown as `?`.
 
@@ -16,8 +16,11 @@ The renderer sends completed 16-row strips to the LCD, updating only changed reg
 
 ## Slide and playlist controls
 
+- Next and Previous step through the **active presentation**, even while another presentation is selected. They stop at the first and last slides. Start a different presentation with the playlist picker.
+- [ProPresenter 21.4 navigation tests](API-NAVIGATION.md) explain why the remote avoids the global next and previous commands.
+
 - Tap the **slide number**, enter a number from 1 to the displayed total and tap **Go**. This changes the active presentation output. The remote checks the active presentation ID and total again before sending the command. No keypad is offered without a valid total.
-- Tap the **presentation name** to browse the focused playlist. Select a row and tap **Trigger** to start that item in its playlist. This changes output. The blue buttons still only move focus. The picker shows up to 96 visible presentations, with an orange marker for the focused item. Display numbers start at 1. The API uses the original zero-based playlist position, counting headers and hidden rows. Before sending the trigger the remote checks that the same playlist entry still occupies that position. Reopen the picker if the list changed.
+- Tap the **presentation name** to browse the active presentation playlist. When no playlist item is active, the picker uses the focused playlist. Select a row and tap **Trigger** to start that item in its playlist. This changes output. After triggering, the remote checks the active item and brings that playlist entry into view. If focus cannot be confirmed, check ProPresenter before trying again. The picker shows up to 96 visible presentations, with an orange marker for the focused item. Display numbers start at 1. The API uses the original zero-based playlist position, counting headers and hidden rows. Before sending the trigger the remote checks that the same playlist entry still occupies that position. Reopen the picker if the list changed.
 - **Back** cancels. The six physical controls pause while either selector is open. Close the selector to resume live updates.
 
 ## Choose Wi-Fi and ProPresenter
