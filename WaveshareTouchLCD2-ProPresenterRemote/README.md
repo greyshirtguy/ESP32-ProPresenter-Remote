@@ -17,7 +17,7 @@ The renderer sends completed 16-row strips to the LCD, updating only changed reg
 ## Slide and playlist controls
 
 - Tap the **slide number**, enter a number from 1 to the displayed total and tap **Go**. This changes the active presentation output. The remote checks the active presentation ID and total again before sending the command. No keypad is offered without a valid total.
-- Tap the **presentation name** to browse the focused playlist. Select a row and tap **Focus**. Like the blue buttons, this changes focus without triggering a slide. The remote lists up to 96 visible presentations and skips headers and other item types. The orange marker shows the current focus. Repeated entries pointing to the same presentation use the same presentation UUID for focus.
+- Tap the **presentation name** to browse the focused playlist. Select a row and tap **Trigger** to start that item in its playlist. This changes output. The blue buttons still only move focus. The picker shows up to 96 visible presentations, with an orange marker for the focused item. Display numbers start at 1. The API uses the original zero-based playlist position, counting headers and hidden rows. Before sending the trigger the remote checks that the same playlist entry still occupies that position. Reopen the picker if the list changed.
 - **Back** cancels. The six physical controls pause while either selector is open. Close the selector to resume live updates.
 
 ## Choose Wi-Fi and ProPresenter

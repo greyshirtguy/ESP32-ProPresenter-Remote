@@ -1,6 +1,6 @@
 #pragma once
 // Included inside Setup. Jobs run on the command task, drawing on the UI task.
-static String activeId, playlistName, focusedItem;
+static String activeId, playlistName, playlistId, focusedItem;
 static int slideLimit, chosen;
 static bool completed;
 static bool uuidOK(const String &s) {
@@ -25,15 +25,15 @@ static void loadPlaylist() {
   count=first=0;
   chosen=-1;
   playlistName="";
-  String id;
+  playlistId="";
   {
     JSONVar focus;
     if(!getJson("/v1/playlist/focused",focus)) { message="No focused playlist"; return; }
-    id=stringField(focus["playlist"]["uuid"]);
+    playlistId=stringField(focus["playlist"]["uuid"]);
     focusedItem=stringField(focus["item"]["uuid"]);
   }
   JSONVar playlist;
-  if(!uuidOK(id) || !getJson("/v1/playlist/"+id,playlist) ||
+  if(!uuidOK(playlistId) || !getJson("/v1/playlist/"+playlistId,playlist) ||
      JSON.typeof(playlist["items"])!="array") { message="Playlist unavailable"; return; }
   playlistName=stringField(playlist["id"]["name"]);
   JSONVar items=playlist["items"];
@@ -41,12 +41,14 @@ static void loadPlaylist() {
   for(int i=0;i<n;i++) {
     JSONVar item=items[i];
     if(stringField(item["type"])!="presentation" || (bool)item["is_hidden"]) continue;
-    String uuid=stringField(item["presentation_info"]["presentation_uuid"]);
+    // Keep the original zero-based position including headers and hidden rows.
+    // The playlist entry UUID distinguishes repeated uses of a presentation.
+    String uuid=stringField(item["id"]["uuid"]);
     if(!uuidOK(uuid)) continue;
     if(count>=int(sizeof(list)/sizeof(list[0]))) {message="First 96 presentations";break;}
-    bool currentItem=stringField(item["id"]["uuid"])==focusedItem;
+    bool currentItem=uuid==focusedItem;
     if(currentItem) first=(count/5)*5;
-    list[count++]={stringField(item["id"]["name"]),uuid,i+1,currentItem};
+    list[count++]={stringField(item["id"]["name"]),uuid,i,currentItem};
   }
   if(!count) message="No presentations";
   Serial.printf("[Setup] Playlist presentations=%d\n",count);
@@ -63,8 +65,23 @@ static void navigationAction(Job j) {
        target<1 || target>(int)pi["total_cues"]) { message="Slides changed. Reopen."; return; }
     path="/v1/presentation/active/"+String(target-1)+"/trigger";
   } else {
-    if(chosen<0 || chosen>=count || !uuidOK(list[chosen].address)) {message="Select an item";return;}
-    path="/v1/presentation/"+list[chosen].address+"/focus";
+    if(j!=TriggerItem || chosen<0 || chosen>=count || !uuidOK(playlistId)) {
+      message="Select an item"; return;
+    }
+    const Entry &selected=list[chosen];
+    const int index=selected.value;
+    String route="/v1/playlist/"+playlistId;
+    JSONVar playlist;
+    if(!getJson(route,playlist) || JSON.typeof(playlist["items"])!="array") {
+      message="Cannot check playlist"; return;
+    }
+    JSONVar items=playlist["items"];
+    if(index<0 || index>=items.length() ||
+       stringField(items[index]["id"]["uuid"])!=selected.address ||
+       stringField(items[index]["type"])!="presentation" || (bool)items[index]["is_hidden"]) {
+      message="Playlist changed. Reopen."; return;
+    }
+    path=route+"/"+String(index)+"/trigger";
   }
   int code=0;
   if(httpGET_codeOnly(baseUrl()+path,code) && code==204) completed=true;
@@ -101,7 +118,7 @@ static void navigationTap(int x,int y) {
   } else if(y>=272) {
     if(x<66 && first>=5) {first-=5;chosen=-1;}
     else if(x>=174 && first+5<count) {first+=5;chosen=-1;}
-    else if(x>=70 && x<170 && chosen>=0) request(Focus);
+    else if(x>=70 && x<170 && chosen>=0) request(TriggerItem);
   }
 }
 static void navigationScreen() {
@@ -125,13 +142,13 @@ static void navigationScreen() {
       bool selected=first+i==chosen;
       box(6,row,228,37,7,selected?0x623211:0x201d1b);
       char number[12];
-      snprintf(number,sizeof(number),"%d",e.value);
+      snprintf(number,sizeof(number),"%d",e.value+1);
       text(font12,12,row+23,number,e.open?orange:dim);
       if(e.open) box(6,row+5,3,27,1,orange);
       text(font15,43,row+23,e.name.c_str(),white);
     }
     if(first) button(4,272,60,42,"Prev");
     if(count>first+5) button(176,272,60,42,"Next");
-    button(70,272,100,42,"Focus",chosen>=0);
+    button(70,272,100,42,"Trigger",chosen>=0);
   }
 }

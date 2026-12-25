@@ -46,7 +46,7 @@ static void retryNetwork() {
   current=profiles.nextVisible(current.load(),visible);
 }
 enum Page { Closed, Networks, Servers, Name, Password, Endpoint, Confirm, Keypad, Playlist };
-enum Job { Idle, Scan, Discover, Join, Verify, Jump, LoadList, Focus, Finished };
+enum Job { Idle, Scan, Discover, Join, Verify, Jump, LoadList, TriggerItem, Finished };
 static Page page=Closed;
 static std::atomic<Job> job{Idle};
 static std::atomic<bool> active{false};
@@ -193,7 +193,7 @@ static void button(int x,int y,int w,int h,const char *label,bool selected=false
 static void work() {
   Job j=job.load();
   if(j==Idle || j==Finished) return;
-  if(j==LoadList || j==Jump || j==Focus) navigationAction(j);
+  if(j==LoadList || j==Jump || j==TriggerItem) navigationAction(j);
   if(j==Scan) scanWifi();
   if(j==Discover) discover();
   if(j==Join) join();
@@ -281,8 +281,8 @@ static void render(int y,Job j) {
   for(auto &px:pixels) px=pack(bg);
   bool wifi=page==Networks;
   if(j!=Idle) {
-    if(j==LoadList || j==Jump || j==Focus) {
-      text(font15,-1,148,j==LoadList?"Loading playlist...":j==Jump?"Jumping...":"Setting focus...",orange);
+    if(j==LoadList || j==Jump || j==TriggerItem) {
+      text(font15,-1,148,j==LoadList?"Loading playlist...":j==Jump?"Jumping...":"Triggering item...",orange);
       return;
     }
     text(font15,-1,148,j==Scan?"Scanning Wi-Fi...":j==Discover?"Finding ProPresenter...":
