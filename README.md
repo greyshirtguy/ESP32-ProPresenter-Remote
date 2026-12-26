@@ -12,9 +12,9 @@ A **compact, tactile controller** with large **Next** / **Previous** buttons, a 
 
 Each remote is a self-contained Arduino sketch in its own folder.
 
-| Remote | Controls | Display | Good for |
-|:--|:--|:--|:--|
-| [M5StickC Plus](M5StickCPlus-ProPresenterRemote/) | 3 built-in buttons | Small LCD | Simplest start: off-the-shelf, nothing to solder |
-| [Waveshare ESP32-S3-Touch-LCD-2](WaveshareTouchLCD2-ProPresenterRemote/) | 6 physical buttons | 2" 240 × 320 touch LCD | A custom build in a 3D-printed case, with long standby |
+| Preview | Remote | Controls | Display | Good for |
+|:--:|:--|:--|:--|:--|
+| [<img src="images/m5stickc-plus.jpg" height="180" alt="M5StickC Plus in a white battery case">](images/m5stickc-plus.jpg) | [M5StickC Plus](M5StickCPlus-ProPresenterRemote/) | 3 built-in buttons | Small LCD | An off-the-shelf build with no soldering. The standard white battery case doubles as a comfortable grip. |
+| [<img src="images/waveshare-touch-lcd-2.jpg" height="180" alt="Waveshare in a black 3D-printed case with six buttons">](images/waveshare-touch-lcd-2.jpg) | [Waveshare ESP32-S3-Touch-LCD-2](WaveshareTouchLCD2-ProPresenterRemote/) | 6 physical buttons | 2" 240 × 320 touch LCD | A custom build with long standby time. The black 3D-printed case houses all six buttons. |
 
 All of them control ProPresenter over Wi-Fi using its HTTP API, so enable **Network** in ProPresenter's settings and note the IP address and port.
