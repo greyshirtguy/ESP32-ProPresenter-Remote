@@ -11,7 +11,9 @@ struct Model {
   Link link = Joining;
   bool details = false;
   char title[192] = "";
-  int titleOffset = 0;
+  char activeName[192] = "";
+  int titleOffset = 0, activeOffset = 0;
+  bool followFocus = false;
   int slide = -1, total = 0, signal = 0, battery = -1;
   char volts[16] = "-- V", network[40] = "", address[48] = "", server[48] = "", notice[40] = "";
 };
@@ -58,7 +60,7 @@ static int glyph(const Face &f,char ch) {
   return (ch<f.first || ch>f.last)?0:ch-f.first;
 }
 static int width(const Face &f,int k) { return (f.offset[k+1]-f.offset[k])/f.height; }
-static void text(const Face &f,int x,int base,const char *s,Color c,int spacing=0,bool gradient=false,int margin=0) {
+static void text(const Face &f,int x,int base,const char *s,Color c,int spacing=0,bool gradient=false,int margin=0,int left=0) {
   int y=base-f.above;
   if (y>=top+Rows || y+f.height<=top) return;
   if (x<0 && !margin) {
@@ -66,16 +68,17 @@ static void text(const Face &f,int x,int base,const char *s,Color c,int spacing=
     for (auto p=s;*p;p++) len+=width(f,glyph(f,*p))+spacing;
     x=(W-len)/2;
   }
+  if(!left) left=margin;
   for (;*s && x<W;s++) {
     int k=glyph(f,*s),w=width(f,k);
-    if (x+w<=margin) { x+=w+spacing; continue; }
+    if (x+w<=left) { x+=w+spacing; continue; }
     for (int j=0;j<Rows;j++) {
       int row=top+j-y;
       if ((unsigned)row>=(unsigned)f.height) continue;
       Color ink=gradient?blend(0xfffaf6,0xffdec2,row*256/f.height):c;
       int offset=f.offset[k]+row*w;
       for(int i=0;i<w;i++) {
-        if (margin && (x+i<margin || x+i>=W-margin)) continue;
+        if (x+i<left || x+i>=W-margin) continue;
         int pos=offset+i, a=f.alpha[pos/2];
         pixel(x+i,top+j,ink,(pos&1)?a&15:a>>4);
       }
@@ -159,7 +162,7 @@ static void connection(const Model &m) {
     text(font12,-1,242,s,dim);
   }
 }
-constexpr int titleMargin=12, titleWidth=W-2*titleMargin;
+constexpr int titleMargin=10, titleLeft=91, titleWidth=W-titleLeft-titleMargin;
 static int titleLength(const char *s) {
   int length=0;
   for (;*s;s++) length+=width(font15,glyph(font15,*s));
@@ -174,8 +177,20 @@ static int scrollOffset(int length,uint32_t elapsed) {
   int x=(phase-1200)/40;
   return x<travel?x:travel;
 }
+constexpr Color focusBlue=0x69caff;
+static void targetRow(int y,bool focused,bool selected,const char *name,int offset) {
+  if(top+Rows<=y || top>=y+28) return;
+  Color accent=focused?focusBlue:orange;
+  Color ink=selected?bg:dim;
+  box(9,y,74,28,9,selected?accent:0x252323);
+  text(font12,focused?23:21,y+18,focused?"FOCUS":"ACTIVE",ink);
+  if(selected) {
+    for(int i=0;i<5;i++) box(72+i,y+10+i,1,9-2*i,0,ink);
+  }
+  text(font15,titleLeft-offset,y+19,name,selected?white:dim,0,false,titleMargin,titleLeft);
+}
 static void mainScreen(const Model &m) {
-  text(font12,-1,74,"SLIDE",0xff9239,4);
+  targetRow(50,false,!m.followFocus,m.activeName[0]?m.activeName:"No active cue",m.activeOffset);
   char s[32];
   if(m.slide>0) {
     snprintf(s,sizeof(s),"%d",m.slide);
@@ -192,12 +207,8 @@ static void mainScreen(const Model &m) {
       box(22+x,259+inset,1,7-2*inset,0,blend(0xff6418,0xffab48,x*256/end));
     }
   }
-  if(m.notice[0]) text(font12,-1,301,m.notice,orange);
-  else if (top==288 && m.title[0]) {
-    int length=titleLength(m.title);
-    int x=length<=titleWidth?(W-length)/2:titleMargin-m.titleOffset;
-    text(font15,x,300,m.title,0xffe4cd,0,false,titleMargin);
-  }
+  targetRow(282,true,m.followFocus,m.notice[0]?"":m.title[0]?m.title:"No focus",m.titleOffset);
+  if(m.notice[0]) text(font12,titleLeft,300,m.notice,orange);
 }
 static void compose(const Model &m,int y) {
   top=y;

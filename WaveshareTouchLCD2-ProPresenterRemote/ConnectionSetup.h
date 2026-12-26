@@ -45,8 +45,8 @@ static void retryNetwork() {
   WiFi.scanDelete();
   current=profiles.nextVisible(current.load(),visible);
 }
-enum Page { Closed, Networks, Servers, Name, Password, Endpoint, Confirm, Keypad, Playlist };
-enum Job { Idle, Scan, Discover, Join, Verify, Jump, LoadList, TriggerItem, Finished };
+enum Page { Closed, Networks, Servers, Name, Password, Endpoint, Confirm, Keypad, Playlist, Targets };
+enum Job { Idle, Scan, Discover, Join, Verify, Jump, LoadList, TriggerItem, StartFocused, Finished };
 static Page page=Closed;
 static std::atomic<Job> job{Idle};
 static std::atomic<bool> active{false};
@@ -188,12 +188,14 @@ static void button(int x,int y,int w,int h,const char *label,bool selected=false
   text(font12,x+(w-len)/2,y+h/2+4,label,selected?bg:white);
 }
 #include "Navigation.h"
+#include "Targets.h"
 // Only the HTTP task owns network operations. The UI hands off the candidate
 // while a job is running and reads the result after the atomic Finished flag.
 static void work() {
   Job j=job.load();
   if(j==Idle || j==Finished) return;
   if(j==LoadList || j==Jump || j==TriggerItem) navigationAction(j);
+  if(j==StartFocused) startFocused();
   if(j==Scan) scanWifi();
   if(j==Discover) discover();
   if(j==Join) join();
@@ -236,6 +238,7 @@ static void submit() {
 static void tap(int x,int y) {
   if(job!=Idle || x>=240 || y>=320) return;
   dirty=true;
+  if(page==Targets) {targetTap(x,y);return;}
   if(page==Keypad || page==Playlist) {navigationTap(x,y);return;}
   if(y<44 && x<65) {
     if(page==Networks || page==Servers) exitMenu();
@@ -281,6 +284,7 @@ static void render(int y,Job j) {
   for(auto &px:pixels) px=pack(bg);
   bool wifi=page==Networks;
   if(j!=Idle) {
+    if(j==StartFocused) {text(font15,-1,150,"Checking focus...",orange);return;}
     if(j==LoadList || j==Jump || j==TriggerItem) {
       text(font15,-1,148,j==LoadList?"Loading playlist...":j==Jump?"Jumping...":"Triggering item...",orange);
       return;
@@ -290,6 +294,7 @@ static void render(int y,Job j) {
     text(font12,-1,178,j==Join || j==Verify?"Restarts on success":"Looking on this network",dim);
     return;
   }
+  if(page==Targets) {targetScreen();return;}
   if(page==Keypad || page==Playlist) {navigationScreen();return;}
   button(5,5,55,34,"< Back");
   text(font15,68,27,wifi?"Wi-Fi":page==Servers?"ProPresenter":page==Password?"Password":

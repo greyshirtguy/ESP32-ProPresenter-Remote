@@ -91,7 +91,7 @@ enum CmdType : uint8_t {
   CMD_NET_KICK
 };
 
-struct CmdMsg { CmdType type; };
+struct CmdMsg { CmdType type; bool focused; };
 
 enum UiType : uint8_t {
   UI_STATUS,
@@ -106,6 +106,7 @@ enum UiType : uint8_t {
 struct UiMsg {
   UiType type;
   char   text[192];
+  char uuid[40];
   union {
     struct { int slideIndexOneBased, total; };
     struct { int touchX, touchY; };
@@ -213,13 +214,14 @@ static inline void qsendCmd(CmdType t) {
   if (Setup::active) return;
   // Never queue a button press during a scan for delivery on a different LAN.
   if (t!=CMD_NET_KICK && t!=CMD_POLL && !WiFi.isConnected()) return;
-  CmdMsg c{t};
+  CmdMsg c{t,Setup::followFocus.load()};
   xQueueSend(cmdQ, &c, 0);
 }
 
-static inline void enqueueUI(UiType t, const char* s, int slide = -1, int total = 0) {
+static inline void enqueueUI(UiType t, const char* s, int slide = -1, int total = 0, const char *uuid = nullptr) {
   UiMsg m{};
   m.type = t;
+  if(uuid) strlcpy(m.uuid,uuid,sizeof(m.uuid));
   if (s) {
     strncpy(m.text, s, sizeof(m.text) - 1);
     m.text[sizeof(m.text) - 1] = '\0';
@@ -345,12 +347,12 @@ static bool httpGET_codeOnly(const String& url, int& code, String* bodyOut) {
 
 // ===================== PROPRESENTER ACTIONS =====================
 static bool atLastSlide=false, atFirstSlide=false;
-static void triggerNext() {
+static void triggerNext(bool focused) {
   enqueueUI(UI_STATUS, "NEXT…");
   int code = 0;
-  if (httpGET_codeOnly(baseUrl() + "/v1/presentation/active/next/trigger", code, nullptr) && code == HTTP_CODE_NO_CONTENT) {
+  if (httpGET_codeOnly(baseUrl() + (focused?"/v1/presentation/focused/next/trigger":"/v1/presentation/active/next/trigger"), code, nullptr) && code == HTTP_CODE_NO_CONTENT) {
     enqueueUI(UI_STATUS, "NEXT OK");
-  } else if (code==404 && atLastSlide) {
+  } else if (code==404 && !focused && atLastSlide) {
     enqueueUI(UI_STATUS, "Last slide");
   } else {
     char buf[64]; snprintf(buf, sizeof(buf), "NEXT fail %d", code);
@@ -358,12 +360,12 @@ static void triggerNext() {
   }
 }
 
-static void triggerPrev() {
+static void triggerPrev(bool focused) {
   enqueueUI(UI_STATUS, "PREV…");
   int code = 0;
-  if (httpGET_codeOnly(baseUrl() + "/v1/presentation/active/previous/trigger", code, nullptr) && code == HTTP_CODE_NO_CONTENT) {
+  if (httpGET_codeOnly(baseUrl() + (focused?"/v1/presentation/focused/previous/trigger":"/v1/presentation/active/previous/trigger"), code, nullptr) && code == HTTP_CODE_NO_CONTENT) {
     enqueueUI(UI_STATUS, "PREV OK");
-  } else if (code==404 && atFirstSlide) {
+  } else if (code==404 && !focused && atFirstSlide) {
     enqueueUI(UI_STATUS, "First slide");
   } else {
     char buf[64]; snprintf(buf, sizeof(buf), "PREV fail %d", code);
@@ -416,11 +418,12 @@ static void pollSlideIndex() {
     return;
   }
   int slide = -1, total = 0;
-  String uuid;
+  String uuid,name;
   if (obj.hasOwnProperty("presentation_index")) {
     JSONVar pi = obj["presentation_index"];
     if (JSON.typeof(pi) == "object") {
       uuid=Setup::stringField(pi["presentation_id"]["uuid"]);
+      name=Setup::stringField(pi["presentation_id"]["name"]);
       if (pi.hasOwnProperty("index") && JSON.typeof(pi["index"]) == "number") {
         int index = (int)pi["index"];
         if (index >= 0 && index < 9999) slide = index + 1;
@@ -433,7 +436,7 @@ static void pollSlideIndex() {
   }
   atLastSlide=slide>0 && slide==total;
   atFirstSlide=slide==1;
-  enqueueUI(UI_SLIDE, uuid.c_str(), slide, total);
+  enqueueUI(UI_SLIDE, name.c_str(), slide, total, uuid.c_str());
 }
 
 // Focus can move independently of the slide currently on the output.
@@ -444,10 +447,12 @@ static void focusTask(void*) {
       String payload;
       int code=0;
       char title[192]={};
+      String uuid;
       if (httpGET_codeOnly(baseUrl()+"/v1/presentation/focused",code,&payload) && code==200) {
         JSONVar obj=JSON.parse(payload);
         if (JSON.typeof(obj)=="object" && obj.hasOwnProperty("name") &&
             JSON.typeof(obj["name"])=="string") {
+          uuid=Setup::stringField(obj["uuid"]);
           const char *name=(const char*)obj["name"];
           // The embedded font covers printable ASCII. Replace each unsupported
           // UTF-8 character once rather than showing a glyph for every byte.
@@ -458,7 +463,7 @@ static void focusTask(void*) {
           }
         }
       }
-      enqueueUI(UI_TITLE,title);
+      enqueueUI(UI_TITLE,title,-1,0,uuid.c_str());
     }
     if (ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(1500))) {
       vTaskDelay(kAfterTriggerDelay);
@@ -502,12 +507,12 @@ void httpTask(void*) {
 
       switch (cmd.type) {
         case CMD_NEXT:
-          triggerNext();
+          triggerNext(cmd.focused);
           nextForcedPoll = xTaskGetTickCount() + kAfterTriggerDelay;
           break;
 
         case CMD_PREV:
-          triggerPrev();
+          triggerPrev(cmd.focused);
           nextForcedPoll = xTaskGetTickCount() + kAfterTriggerDelay;
           break;
 
@@ -569,7 +574,9 @@ static void paint(const Ember::Model &m, int start, int end) {
 
 void uiTask(void*) {
   static Ember::Model m,old;
-  static char activeId[40];
+  static char activeId[40],focusId[40];
+  uint32_t activeStart=0;
+  int activePixels=0;
   uint32_t titleStart=0;
   int titlePixels=0;
   if (Setup::saved().host[0]) snprintf(m.server,sizeof(m.server),"%.24s:%u",Setup::saved().host,Setup::saved().port);
@@ -582,11 +589,12 @@ void uiTask(void*) {
   for (;;) {
     old=m;
     static UiMsg msg;
-    bool moving=!m.details && m.link==Ember::Online && titlePixels>Ember::titleWidth;
+    bool moving=!m.details && m.link==Ember::Online && (titlePixels>Ember::titleWidth || activePixels>Ember::titleWidth);
     if (xQueueReceive(uiQ,&msg,pdMS_TO_TICKS(Setup::active?60:(moving?40:250)))==pdTRUE) {
       do {
         switch (msg.type) {
           case UI_TITLE:
+            strlcpy(focusId,msg.uuid,sizeof(focusId));
             snprintf(m.title,sizeof(m.title),"%s",msg.text);
             break;
           case UI_TOUCH:
@@ -597,10 +605,14 @@ void uiTask(void*) {
               Setup::browse(msg.touchY<150);
             } else if (m.details || Ember::isHeaderItem(msg.touchX,msg.touchY)) {
               m.details=!m.details;
+            } else if (m.link==Ember::Online && ((msg.touchY>=48 && msg.touchY<86) ||
+                       (msg.touchY>=276 && msg.touchX<88))) {
+              Setup::openTargets(m,focusId);
+              first=true;
             } else if (m.link==Ember::Online && msg.touchY>=276) {
               Setup::openList();
               first=true;
-            } else if (m.link==Ember::Online && m.total>0 && msg.touchY>=80 && msg.touchY<212) {
+            } else if (m.link==Ember::Online && m.total>0 && msg.touchY>=86 && msg.touchY<212) {
               Setup::openJump(m.total,activeId);
               first=true;
             }
@@ -614,7 +626,8 @@ void uiTask(void*) {
           }
           case UI_SLIDE:
             m.link=Ember::Online;
-            strlcpy(activeId,msg.text,sizeof(activeId));
+            strlcpy(activeId,msg.uuid,sizeof(activeId));
+            strlcpy(m.activeName,msg.text,sizeof(m.activeName));
             m.slide=msg.slideIndexOneBased;
             m.total=msg.total;
             break;
@@ -640,6 +653,8 @@ void uiTask(void*) {
     int selected=Setup::current.load();
     if(profile!=selected) {
       profile=selected;
+      Setup::followFocus=false;
+      focusId[0]=0;
       const auto &cfg=Setup::profiles.entries[profile];
       m=Ember::Model{};
       if(cfg.host[0]) snprintf(m.server,sizeof(m.server),"%.24s:%u",cfg.host,cfg.port);
@@ -677,7 +692,19 @@ void uiTask(void*) {
         snprintf(m.address,sizeof(m.address),"%s / %d dBm",WiFi.localIP().toString().c_str(),rssi);
       }
     }
+    if(m.link!=Ember::Online) {
+      Setup::followFocus=false;
+      focusId[0]=0;
+      m.title[0]=0;
+    }
+    m.followFocus=Setup::followFocus.load();
     bool linkChanged=old.link!=m.link;
+    bool activeChanged=strcmp(m.activeName,old.activeName)!=0;
+    if(activeChanged || linkChanged || old.details!=m.details) {
+      activeStart=millis();
+      activePixels=Ember::titleLength(m.activeName);
+    }
+    m.activeOffset=Ember::scrollOffset(activePixels,millis()-activeStart);
     bool titleChanged=strcmp(m.title,old.title)!=0;
     if (titleChanged || linkChanged || old.details!=m.details || (old.notice[0] && !m.notice[0])) {
       titleStart=millis();
@@ -687,7 +714,7 @@ void uiTask(void*) {
     m.titleOffset=Ember::scrollOffset(titlePixels,millis()-titleStart);
     bool slideChanged=m.slide!=old.slide || m.total!=old.total;
     bool headerChanged=m.signal!=old.signal || m.battery!=old.battery;
-    if (first || linkChanged || m.details!=old.details) {
+    if (first || linkChanged || m.details!=old.details || old.followFocus!=m.followFocus) {
       paint(m,0,320);
     } else if (m.details) {
       if (headerChanged) paint(m,0,32);
@@ -697,11 +724,12 @@ void uiTask(void*) {
     } else {
       if (headerChanged) paint(m,0,32);
       if (m.link==Ember::Online) {
+        if (activeChanged || old.activeOffset!=m.activeOffset) paint(m,48,80);
         if (m.slide!=old.slide) paint(m,80,208);
         if (m.total!=old.total || (m.slide>0)!=(old.slide>0)) paint(m,208,256);
         if (slideChanged) paint(m,256,272);
         if (strcmp(m.notice,old.notice) || titleChanged || m.titleOffset!=old.titleOffset)
-          paint(m,288,304);
+          paint(m,272,320);
       }
     }
     if (first || linkChanged || slideChanged || m.details!=old.details)

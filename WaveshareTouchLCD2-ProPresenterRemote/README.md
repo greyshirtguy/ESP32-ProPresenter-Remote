@@ -8,7 +8,7 @@ A battery-powered handheld remote with six physical buttons, built on the [Waves
 
 The large number is the current slide. When ProPresenter returns a valid `total_cues` in `/v1/presentation/slide_index`, the display also shows the total and an orange progress bar. Both disappear when the total is unavailable. The remote uses the same 250 ms poll for both values.
 
-Tap the Remote logo or label, Wi-Fi icon or battery icon in the top bar to view connection details. Tap the large number to jump to a slide or the presentation name to browse the focused playlist. Tap the header or battery row to return. The battery percentage is a rough voltage estimate between 3.3 and 4.2 V. Charging affects the reading. The footer shows the focused presentation name. Longer names scroll after a short pause. The blue up and down buttons browse presentations without firing cues. When a playlist item is active and focus has moved to the library or another playlist, the remote restores the active item before browsing. The number and progress bar still describe the active slide, which can belong to a different presentation.
+Tap the Remote logo or label, Wi-Fi icon or battery icon in the top bar to view connection details. Tap the large number to jump to an active slide or the bottom title to browse the playlist. Tap the header or battery row to return. The battery percentage is a rough voltage estimate between 3.3 and 4.2 V. Charging affects the reading. The top title shows the active presentation and the bottom title shows focus. Longer names scroll after a short pause. The blue up and down buttons browse presentations without firing cues. When a playlist item is active and focus has moved to the library or another playlist, the remote restores the active item before browsing. The number and progress bar still describe the active slide, which can belong to a different presentation.
 
 The remote reads `/v1/presentation/focused` in a separate task every 1.5 seconds and after either blue button. A missing name leaves the footer blank. The display supports up to 191 printable ASCII characters, with unsupported characters shown as `?`.
 
@@ -16,7 +16,12 @@ The renderer sends completed 16-row strips to the LCD, updating only changed reg
 
 ## Slide and playlist controls
 
-- Next and Previous step through the **active presentation**, even while another presentation is selected. They stop at the first and last slides. Start a different presentation with the playlist picker.
+Tap the **ACTIVE** or **FOCUS** badge to choose what the physical Next and Previous buttons control. The filled badge with an arrow marks the target. Changing modes does not trigger a slide. The buttons pause while the chooser is open.
+
+- **Stay active** (orange) is the default after startup, deep sleep or a lost connection. Next and Previous step through the active presentation even when another presentation is selected on the Mac. They stop at the boundaries.
+- **Follow focus** (blue) uses the current selection in ProPresenter. Next and Previous can switch the output to a different song, including one selected in the library. The displayed focus name can lag the Mac by a poll interval.
+- **Start focused from slide 1** sends a one-time trigger and keeps the existing mode. The remote checks the presentation UUID again before sending. Different playlist occurrences of the same presentation share that UUID. Use the playlist picker when the precise occurrence matters.
+- The large number, progress bar and keypad always refer to the active presentation.
 - [ProPresenter 21.4 navigation tests](API-NAVIGATION.md) explain why the remote avoids the global next and previous commands.
 
 - Tap the **slide number**, enter a number from 1 to the displayed total and tap **Go**. This changes the active presentation output. The remote checks the active presentation ID and total again before sending the command. No keypad is offered without a valid total.

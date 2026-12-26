@@ -68,7 +68,21 @@ int main() {
   auto end=render(m);
   assert(start!=end);
   for(int y=0;y<H;y++) for(int x=0;x<W;x++) {
-    if (y>=288 && y<304 && x>=titleMargin && x<W-titleMargin) continue;
+    if (y>=288 && y<304 && x>=titleLeft && x<W-titleMargin) continue;
     assert(start[y*W+x]==blank[y*W+x] && end[y*W+x]==blank[y*W+x]);
   }
+
+  // A mode switch changes only the two title rows, never the active slide.
+  strcpy(m.activeName,"Active song");
+  auto active=render(m);
+  m.followFocus=true;
+  auto focus=render(m);
+  assert(active!=focus);
+  for(int y=0;y<H;y++) for(int x=0;x<W;x++) {
+    if((y>=50 && y<78) || (y>=282 && y<310)) continue;
+    assert(active[y*W+x]==focus[y*W+x]);
+  }
+  strcpy(m.notice,"CLEAR OK");
+  auto notice=render(m);
+  assert(notice[294*W+16]==pack(focusBlue));
 }

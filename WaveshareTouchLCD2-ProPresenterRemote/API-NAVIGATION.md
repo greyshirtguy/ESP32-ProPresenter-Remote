@@ -17,3 +17,7 @@ Observed with the local v1 HTTP API and the Show window. Other versions may beha
 | `playlist/active/presentation/focus`, `presentation/active/focus` | Returned focus to the active entry without changing the cue. |
 
 The 21.4 API definition has no direct focus-only route for a specific playlist row. Use the blue buttons for relative focus. The picker uses the original playlist index, checks the entry UUID before triggering, verifies the resulting active row, then calls `playlist/active/presentation/focus`. A 204 can precede the UI update. Read back the selection before continuing. Never automatically repeat a trigger.
+
+## Explicit target selection
+
+Next and Previous capture the selected mode at button press. Stay active uses `presentation/active/{next|previous}/trigger`. Follow focus uses `presentation/focused/{next|previous}/trigger`, so a change at the Mac can redirect a subsequent button press. The one-time start uses `presentation/focused/trigger` after a fresh focus check. The server resolves focus when it receives each command. No trigger is retried or redirected to a fallback endpoint.
