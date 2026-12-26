@@ -6,6 +6,12 @@ A battery-powered handheld remote with six physical buttons, built on the [Waves
 
 ## Ember display
 
+<p align="center">
+  <img src="../images/ember-display.png" width="240" height="320" alt="Ember showing slide 12 of 20 with the orange ACTIVE badge beside Amazing Grace and Closing Prayer in focus">
+  <br>
+  <em>Next and Previous still control Amazing Grace while Closing Prayer is selected on the Mac.</em>
+</p>
+
 The large number is the current slide. When ProPresenter returns a valid `total_cues` in `/v1/presentation/slide_index`, the display also shows the total and an orange progress bar. Both disappear when the total is unavailable. The remote uses the same 250 ms poll for both values.
 
 Tap the Remote logo or label, Wi-Fi icon or battery icon in the top bar to view connection details. Tap the large number to jump to an active slide or the bottom title to browse the playlist. Tap the header or battery row to return. The battery percentage is a rough voltage estimate between 3.3 and 4.2 V. Charging affects the reading. The top title shows the active presentation and the bottom title shows focus. Longer names scroll after a short pause. The blue up and down buttons browse presentations without firing cues. When a playlist item is active and focus has moved to the library or another playlist, the remote restores the active item before browsing. The number and progress bar still describe the active slide, which can belong to a different presentation.
